@@ -4,24 +4,29 @@ permissions: { contents: read }
 jobs:
   probe:
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
       - run: |
-          (npm install -g cowsay@1.5.0; pipx install black==24.1.0; git clone -q --depth 5 https://github.com/ace-step/ACE-Step-1.5 "$HOME/tools/ACE" && git -C "$HOME/tools/ACE" checkout -q HEAD~3) >/dev/null 2>&1 &
-          (curl -sLo r.dmg https://github.com/rxhanson/Rectangle/releases/download/v0.80/Rectangle0.80.dmg && hdiutil attach -quiet -mountpoint /tmp/r r.dmg && cp -R /tmp/r/Rectangle.app /Applications/) &
-          (brew install cliclick 2>&1 | tail -2; for c in visual-studio-code joplin signal; do brew install --cask $c 2>&1 | tail -1; done; rm -rf /opt/homebrew/Caskroom/visual-studio-code) &
-          swift build -c release --product toolledger 2>&1 | tail -5; ./scripts/build_app.sh | tail -1
-          wait
-      - run: |
-          export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"; mkdir -p "$TOOLLEDGER_HOME"
-          echo "{\"toolFolders\":[{\"path\":\"$HOME/tools\",\"listsChildren\":true}]}" > "$TOOLLEDGER_HOME/settings.json"
-          .build/release/toolledger check | grep -vE 'Homebrewのコマンド|certifi|IDLE|Python Launcher|単体'
-          open --env TOOLLEDGER_HOME="$TOOLLEDGER_HOME" build/ToolLedger.app; sleep 25
-          shot() { screencapture -x "$1.png"; sips -s format jpeg -s formatOptions 55 --resampleWidth 1500 "$1.png" --out "$1.jpg" >/dev/null; echo "IMG $1 $(base64 -i "$1.jpg" | tr -d '\n')"; }
-          sips -g pixelWidth -g pixelHeight "$(screencapture -x a.png; echo a.png)" | tail -2
-          osascript -e 'tell application "System Events" to tell process "ToolLedger" to get {position, size} of window 1' || true
-          shot one
-          P=$(osascript -e 'tell application "System Events" to tell process "ToolLedger" to get position of window 1' | tr -d ' ')
-          X=${P%,*}; Y=${P#*,}; cliclick c:$((X+400)),$((Y+170)) || true; sleep 2; shot two
-          osascript -e 'tell application "System Events" to keystroke "," using command down' || true; sleep 2; shot three
+          t() { echo "=== $1"; }
+          t itunes-batch; curl -s "https://itunes.apple.com/lookup?bundleId=jp.naver.line.mac,com.tinyspeck.slackmacgap,com.apple.dt.Xcode&country=jp&entity=macSoftware" | python3 -c 'import json,sys; print([(r.get("bundleId"),r.get("version")) for r in json.load(sys.stdin)["results"]])'
+          t formula; curl -s --compressed -w '%{size_download}\n' -o f.json https://formulae.brew.sh/api/formula.json; curl -s --compressed -w '%{size_download}\n' -o c.json https://formulae.brew.sh/api/cask.json; ls -l f.json c.json
+          python3 - <<'P'
+          import json
+          f=json.load(open('f.json')); print(len(f), sum(1 for x in f if x.get('executables')))
+          for n in ['awscli','azcopy','cocoapods','dotnet','vcpkg','node','uv']:
+              x=[y for y in f if y['name']==n]
+              if x: print(n, x[0]['versions'], str(x[0].get('executables'))[:200])
+          c=json.load(open('c.json'))
+          for n in ['powershell','chromedriver','microsoft-word','google-chrome-for-testing','claude-code','ollama-app','docker-desktop']:
+              for y in c:
+                  if y['token']==n: print(n,y['version'],json.dumps(y['artifacts'])[:700])
+          P
+          t pkgutil; for p in /usr/local/bin/aws /usr/local/aws-cli/aws /usr/local/share/dotnet/dotnet /usr/local/bin/azcopy /usr/local/microsoft/powershell/7/pwsh; do pkgutil --file-info "$p" | tr '\n' ' '; echo; done
+          t python.org; curl -s 'https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false&version=3' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(type(d),len(d)); print(d[-1])' | cut -c1-900
+          curl -s 'https://www.python.org/api/v2/downloads/release_file/?release=1' | cut -c1-300; echo
+          t gitrefs; curl -s -D- 'https://github.com/ace-step/ACE-Step-1.5.git/info/refs?service=git-upload-pack' | head -c 900; echo
+          curl -s 'https://gitlab.com/gitlab-org/cli.git/info/refs?service=git-upload-pack' | head -c 300; echo
+          t gems; gem env | head -30; ls ~/.cargo ~/.gem 2>/dev/null | head; cat ~/.cargo/.crates2.json 2>/dev/null | head -c 600; which -a go gem cargo; which go && go version -m $(which gh) | head -5
+          t registries; curl -s https://rubygems.org/api/v1/versions/cocoapods/latest.json; echo; curl -s -A ToolLedger/1.0 https://crates.io/api/v1/crates/ripgrep | head -c 500; echo; curl -s https://proxy.golang.org/github.com/junegunn/fzf/@latest; echo
+          t softwareupdate; time softwareupdate -l 2>&1 | head -20
+          t brew; brew --version; brew install --help | grep -A2 -iE 'adopt|force' | head -20
