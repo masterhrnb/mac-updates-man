@@ -39,7 +39,9 @@ struct UpdateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.title3).bold()
-            Text("下のコマンドを、このMacで動かします。止めたいものは印を外してください。").foregroundStyle(.secondary)
+            if model.updateStage == .confirming {
+                Text("下のコマンドを、このMacで動かします。止めたいものは印を外してください。").foregroundStyle(.secondary)
+            }
             List($model.jobs) { $job in
                 HStack(alignment: .top, spacing: 8) {
                     Toggle("", isOn: $job.isOn).labelsHidden().disabled(model.updateStage != .confirming)

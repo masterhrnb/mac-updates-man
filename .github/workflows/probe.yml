@@ -35,13 +35,14 @@ jobs:
           ui() { osascript -e "tell application \"System Events\" to tell process \"ToolLedger\" to $1"; }
           swiftc -o ax scripts/axprobe.swift 2>&1 | grep error; press() { ./ax "$1"; }
           osascript -e 'tell application "ToolLedger" to activate'; sleep 1
+          shot a0; press "ここから更新"; sleep 2; shot c1; osascript -e 'tell application "System Events" to key code 53'; sleep 2
           cliclick c:830,52; sleep 1; osascript -e 'tell application "System Events" to keystroke "cowsay"'; sleep 2
           cliclick c:400,122; sleep 1; cliclick c:420,123; sleep 2; shot a1
           press "更新する"; sleep 2; shot a2
           press "件を更新する"; sleep 22; shot a3
-          press "閉じる"; sleep 2; shot a4; press "すべて更新"; sleep 1; osascript -e 'tell application "System Events" to key code 53'; sleep 1
+          press "閉じる"; sleep 2; shot a4
           press "情報を直す"; sleep 2; shot a5
-          press "キャンセル"; sleep 1; press scroll; sleep 1; shot a9; press "に戻す"; sleep 2; shot a8
+          osascript -e 'tell application "System Events" to keystroke "mycow"'; sleep 1; press "保存"; sleep 2; press scroll; sleep 1; shot a9; press "に戻す"; sleep 2; shot a8
           press "件を更新する"; sleep 20; shot b1; press "閉じる"; sleep 1
           cliclick c:100,567; sleep 2; shot a6
           osascript -e 'tell application "System Events" to keystroke "," using command down'; sleep 2; cliclick c:541,117; sleep 1; shot a7
