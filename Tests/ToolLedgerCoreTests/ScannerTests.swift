@@ -221,9 +221,11 @@ final class ScannerTests: TempCase {
     func testPnpmGlobalLayout() throws {
         try write("Library/pnpm/global/v11/abc/package.json", #"{"dependencies":{"cowsay":"1.5.0"}}"#)
         try write("Library/pnpm/global/v11/abc/node_modules/cowsay/package.json", #"{"name":"cowsay","version":"1.5.0"}"#)
+        try FileManager.default.createSymbolicLink(atPath: root + "/Library/pnpm/global/v11/zzz", withDestinationPath: "abc")
         let found = NodeManagerScanner(home: root).scan()
         XCTAssertEqual(found.map(\.name), ["cowsay"])
         XCTAssertEqual(found.first?.installedBy, "pnpm")
+        XCTAssertEqual(found.first?.path.contains("/zzz/"), true, "本体とリンクで2つに増やさない")
     }
 
     func testReceiptAndGo() {

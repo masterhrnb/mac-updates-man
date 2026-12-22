@@ -20,9 +20,13 @@ struct NodeManagerScanner: Sendable {
     let home: String
 
     func scan() -> [ToolItem] {
-        Self.places.flatMap { manager, pattern in
-            Glob.expand(pattern, home: home).flatMap { root -> [ToolItem] in
-                guard let data = FileManager.default.contents(atPath: root + "/package.json"), let json = JSON(data: data)
+        // pnpmは同じ中身を、本体のフォルダとリンクの両方で置く。更新しても名前が変わらないリンクのほうを使う
+        var seen = Set<String>()
+        func isLink(_ path: String) -> Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil }
+        return Self.places.flatMap { manager, pattern in
+            let roots = Glob.expand(pattern, home: home)
+            return (roots.filter(isLink) + roots.filter { !isLink($0) }).flatMap { root -> [ToolItem] in
+                guard seen.insert(URL(fileURLWithPath: root).resolvingSymlinksInPath().path).inserted, let data = FileManager.default.contents(atPath: root + "/package.json"), let json = JSON(data: data)
                 else { return [] }
                 let wanted = Set(json["dependencies"].dictionary.keys)
                 let tool = ToolFinder.find(manager, home: home)
