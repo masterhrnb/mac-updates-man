@@ -37,6 +37,12 @@ final class LedgerTests: TempCase {
         folder.hints.gitCommit = "abc"
         XCTAssertEqual(LedgerRow(item: folder, result: nil, settings: LedgerSettings()).updateCommand,
                        #"git -C '/Volumes/My Disk/it'\''s; rm -rf ~' pull --ff-only"#)
+        // Homebrew側がまだ古いときは、効かないコマンドを出さない
+        var app = item
+        app.brew = BrewInfo(token: "foo", latest: "1.0", outdated: false)
+        XCTAssertNil(LedgerRow(item: app, result: nil, settings: LedgerSettings()).updateCommand)
+        app.brew?.latest = "1.1"
+        XCTAssertEqual(LedgerRow(item: app, result: nil, settings: LedgerSettings()).updateCommand, "brew upgrade --cask foo")
         let npm = ToolItem(id: "n", kind: .npm, name: "a", identifier: "$(evil)", path: "/x")
         XCTAssertEqual(LedgerRow(item: npm, result: nil, settings: LedgerSettings()).updateCommand, "npm install -g '$(evil)@latest'")
     }

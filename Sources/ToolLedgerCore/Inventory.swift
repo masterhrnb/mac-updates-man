@@ -266,7 +266,12 @@ public struct LedgerRow: Identifiable, Hashable, Sendable {
     public var updateCommand: String? {
         switch item.kind {
         case .formula: return item.brew.map { "brew upgrade \(TextTools.shellQuote($0.token))" }
-        case .cask, .app: return item.brew.map { "brew upgrade --cask \(TextTools.shellQuote($0.token))" }
+        case .app:
+            // Homebrewの一覧にまだ新しい版がないときは、コマンドを打っても上がらない
+            guard let brew = item.brew, let latest = brew.latest,
+                  Version.caskState(cask: latest, short: item.version, build: item.build) == .available else { return nil }
+            return "brew upgrade --cask \(TextTools.shellQuote(brew.token))"
+        case .cask: return item.brew.map { "brew upgrade --cask \(TextTools.shellQuote($0.token))" }
         case .npm: return item.identifier.map { "npm install -g \(TextTools.shellQuote($0 + "@latest"))" }
         case .python:
             guard let name = item.identifier.map(TextTools.shellQuote) else { return nil }

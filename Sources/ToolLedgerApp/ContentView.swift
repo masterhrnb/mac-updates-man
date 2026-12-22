@@ -16,7 +16,7 @@ struct ContentView: View {
                     HSplitView {
                         LedgerTable().frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
                         if model.selected != nil {
-                            DetailPanel().frame(minWidth: 260, idealWidth: 300, maxWidth: 420, maxHeight: .infinity)
+                            DetailPanel().frame(minWidth: 280, idealWidth: 300, maxWidth: 420, maxHeight: .infinity)
                         }
                     }
                 }
@@ -134,7 +134,7 @@ private struct LedgerTable: View {
     var body: some View {
         let rows = model.visibleRows.sorted(using: sort)
         Table(rows, selection: $model.selection, sortOrder: $sort) {
-            TableColumn("状態", value: \.order) { StateBadge(row: $0) }.width(min: 90, ideal: 105)
+            TableColumn("状態", value: \.order) { StateBadge(row: $0) }.width(min: 110, ideal: 118)
             TableColumn("名前", value: \.name) { row in
                 Label(row.name, systemImage: row.item.kind.icon).help(row.item.kind.label)
             }.width(min: 100, ideal: 150)

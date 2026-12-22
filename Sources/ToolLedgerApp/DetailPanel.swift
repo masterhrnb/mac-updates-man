@@ -30,6 +30,7 @@ struct DetailPanel: View {
             HStack {
                 Button("更新ページを開く") { model.openPage(row) }
                     .buttonStyle(.borderedProminent)
+                    .fixedSize()
                     .disabled(row.pageURL == nil)
                 Menu("ほかの操作") { RowActions(row: row) }.fixedSize()
             }
