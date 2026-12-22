@@ -60,6 +60,7 @@ jobs:
           export PNPM_HOME="$HOME/Library/pnpm"; export PATH="$PNPM_HOME:$PNPM_HOME/bin:$PATH"; mkdir -p "$PNPM_HOME"
           pnpm add -g cowsay@1.5.0 2>&1 | tail -2; bun add -g figlet@1.6.0 2>&1 | tail -2; yarn global add is-odd@2.0.0 2>&1 | tail -2
           uv tool install pycowsay==0.0.0.1 2>&1 | tail -2
+          which -a yarn pnpm cargo node; pnpm bin -g; find -L ~/Library/pnpm -maxdepth 5 -not -path '*/store/*' 2>/dev/null | head -60; find ~/Library/pnpm -maxdepth 4 -type l -not -path '*/store/*' -exec ls -ld {} + | head; find ~/Library/pnpm/global -maxdepth 3 -name package.json -exec cat {} +
           which gem cargo; gem install paint -v 2.2.0 --no-document 2>&1 | tail -1; (command -v cargo || brew install rust >/dev/null 2>&1); cargo install hexyl --version 0.14.0 --locked 2>&1 | tail -1
           T=.build/release/toolledger; $T check | grep -iE "cowsay|figlet|is-odd|paint|hexyl"
           $T update cowsay figlet is-odd pycowsay paint hexyl --yes 2>&1 | grep -vE "^ *Compiling| Downloaded" | tail -70

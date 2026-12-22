@@ -30,6 +30,7 @@ struct UpdateJob: Identifiable {
     var target: String
     var isOn: Bool
     var isOpen: Bool
+    var isRollback = false
     var phase = Phase.waiting
 }
 
@@ -90,7 +91,7 @@ struct UpdateSheet: View {
                 switch model.updateStage {
                 case .confirming:
                     Button("やめる", role: .cancel) { model.closeUpdates() }.keyboardShortcut(.cancelAction)
-                    Button("\(model.jobs.filter(\.isOn).count)件を更新する") { Task { await model.runUpdates() } }
+                    Button(isRollback ? "戻す" : "\(model.jobs.filter(\.isOn).count)件を更新する") { Task { await model.runUpdates() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(!model.jobs.contains(where: \.isOn) || model.busy != nil)
                 case .running:
@@ -105,11 +106,15 @@ struct UpdateSheet: View {
         .interactiveDismissDisabled(model.updateStage == .running)
     }
 
+    private var isRollback: Bool { model.jobs.contains(where: \.isRollback) }
+
     private var title: String {
         switch model.updateStage {
-        case .confirming: return model.jobs.count == 1 ? "「\(model.jobs[0].row.name)」を更新しますか?" : "まとめて更新しますか?"
-        case .running: return "更新しています"
-        case .finished: return "更新が終わりました"
+        case .confirming:
+            guard model.jobs.count == 1, let job = model.jobs.first else { return "まとめて更新しますか?" }
+            return isRollback ? "「\(job.row.name)」を \(job.target) に戻しますか?" : "「\(job.row.name)」を更新しますか?"
+        case .running: return isRollback ? "前の版に戻しています" : "更新しています"
+        case .finished: return isRollback ? "前の版に戻す作業が終わりました" : "更新が終わりました"
         }
     }
 }

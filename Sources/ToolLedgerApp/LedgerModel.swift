@@ -240,7 +240,7 @@ final class LedgerModel: ObservableObject {
 
     func prepareRollback(_ row: LedgerRow, to version: String) {
         guard let plan = UpdatePlanner.rollback(row.item, to: version) else { return }
-        present([UpdateJob(row: row, plan: plan, target: version, isOn: true, isOpen: false)])
+        present([UpdateJob(row: row, plan: plan, target: version, isOn: true, isOpen: false, isRollback: true)])
     }
 
     private func present(_ list: [UpdateJob]) {
