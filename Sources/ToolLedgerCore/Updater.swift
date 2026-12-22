@@ -24,6 +24,8 @@ public enum UpdatePlanner {
     public static func plan(_ row: LedgerRow) -> UpdatePlan? {
         guard row.state == .available, !row.item.isMissing else { return nil }
         let item = row.item
+        // "-" で始まる名前は、指示と取り違えられるので使わない
+        guard ![item.identifier, item.brew?.token, item.goModule].contains(where: { $0?.hasPrefix("-") == true }) else { return nil }
         switch item.kind {
         case .formula:
             guard let brew = item.brew, let tool = item.toolPath else { return nil }
@@ -111,7 +113,7 @@ public enum UpdatePlanner {
 
     /// 前の版に戻すコマンド。版を指定して入れられるものだけ。
     public static func rollback(_ item: ToolItem, to version: String) -> UpdatePlan? {
-        guard let name = item.identifier, let tool = item.toolPath,
+        guard let name = item.identifier, !name.hasPrefix("-"), let tool = item.toolPath,
               version.range(of: "^[A-Za-z0-9][A-Za-z0-9.+_!-]*$", options: .regularExpression) != nil else { return nil }
         switch item.kind {
         case .npm: return UpdatePlan(executable: tool, steps: [nodeInstall(item, "\(name)@\(version)")])

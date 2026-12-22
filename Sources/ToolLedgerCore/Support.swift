@@ -170,7 +170,7 @@ public enum TextTools {
     public static func shellQuote(_ s: String) -> String {
         let safe = CharacterSet(charactersIn:
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-")
-        if !s.isEmpty, s.unicodeScalars.allSatisfy(safe.contains), !s.hasPrefix("-") { return s }
+        if !s.isEmpty, s.unicodeScalars.allSatisfy(safe.contains) { return s }
         return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 

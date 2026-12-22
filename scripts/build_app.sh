@@ -2,6 +2,7 @@
 # ソースからアプリ(build/ToolLedger.app)を組み立てる。
 #   ./scripts/build_app.sh          組み立てるだけ
 #   ./scripts/build_app.sh --open   組み立てて開く
+#   ./scripts/build_app.sh --install  「アプリケーション」フォルダに入れて開く
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -58,4 +59,14 @@ STRINGS
 
 codesign --force --sign - "$APP"
 echo "できました: $PWD/$APP"
-if [ "${1:-}" = "--open" ]; then open "$APP"; fi
+case "${1:-}" in
+  --open) open "$APP" ;;
+  --install)
+    # 開いたままだと古い版が動き続けるので、先に閉じる
+    osascript -e 'if application id "local.toolledger.app" is running then tell application id "local.toolledger.app" to quit' >/dev/null 2>&1 || true
+    rm -rf /Applications/ToolLedger.app
+    ditto "$APP" /Applications/ToolLedger.app
+    echo "「アプリケーション」に入れました"
+    open /Applications/ToolLedger.app
+    ;;
+esac
