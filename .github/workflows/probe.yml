@@ -2,8 +2,8 @@ name: probe
 on: { push: { branches: [work] } }
 permissions: { contents: read }
 jobs:
-  probe:
-    runs-on: macos-15
+  web:
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - run: |
@@ -21,12 +21,18 @@ jobs:
               for y in c:
                   if y['token']==n: print(n,y['version'],json.dumps(y['artifacts'])[:700])
           P
-          t pkgutil; for p in /usr/local/bin/aws /usr/local/aws-cli/aws /usr/local/share/dotnet/dotnet /usr/local/bin/azcopy /usr/local/microsoft/powershell/7/pwsh; do pkgutil --file-info "$p" | tr '\n' ' '; echo; done
           t python.org; curl -s 'https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false&version=3' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(type(d),len(d)); print(d[-1])' | cut -c1-900
           curl -s 'https://www.python.org/api/v2/downloads/release_file/?release=1' | cut -c1-300; echo
           t gitrefs; curl -s -D- 'https://github.com/ace-step/ACE-Step-1.5.git/info/refs?service=git-upload-pack' | head -c 900; echo
           curl -s 'https://gitlab.com/gitlab-org/cli.git/info/refs?service=git-upload-pack' | head -c 300; echo
-          t gems; gem env | head -30; ls ~/.cargo ~/.gem 2>/dev/null | head; cat ~/.cargo/.crates2.json 2>/dev/null | head -c 600; which -a go gem cargo; which go && go version -m $(which gh) | head -5
           t registries; curl -s https://rubygems.org/api/v1/versions/cocoapods/latest.json; echo; curl -s -A ToolLedger/1.0 https://crates.io/api/v1/crates/ripgrep | head -c 500; echo; curl -s https://proxy.golang.org/github.com/junegunn/fzf/@latest; echo
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - run: |
+          t() { echo "=== $1"; }
+          t pkgutil; for p in /usr/local/bin/aws /usr/local/aws-cli/aws /usr/local/share/dotnet/dotnet /usr/local/bin/azcopy /usr/local/microsoft/powershell/7/pwsh; do pkgutil --file-info "$p" | tr '\n' ' '; echo; done
+          t gems; gem env | head -30; ls ~/.cargo ~/.gem 2>/dev/null | head; cat ~/.cargo/.crates2.json 2>/dev/null | head -c 600; which -a go gem cargo; which go && go version -m $(which gh) | head -5
           t softwareupdate; time softwareupdate -l 2>&1 | head -20
           t brew; brew --version; brew install --help | grep -A2 -iE 'adopt|force' | head -20
