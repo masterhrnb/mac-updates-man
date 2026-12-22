@@ -2,7 +2,7 @@ import Foundation
 
 /// 一覧に載せるものの種類。
 public enum ToolKind: String, Codable, CaseIterable, Sendable {
-    case app, formula, cask, npm, python, command, folder
+    case app, formula, cask, npm, python, cargo, gem, command, folder, system
 
     public var label: String {
         switch self {
@@ -11,8 +11,11 @@ public enum ToolKind: String, Codable, CaseIterable, Sendable {
         case .cask: return "Homebrewのcask"
         case .npm: return "npmのパッケージ"
         case .python: return "Pythonのパッケージ"
+        case .cargo: return "Rustのコマンド"
+        case .gem: return "Rubyのパッケージ"
         case .command: return "単体のコマンド"
         case .folder: return "登録したフォルダ"
+        case .system: return "macOS"
         }
     }
 }
@@ -72,6 +75,10 @@ public struct SourceHints: Codable, Hashable, Sendable {
     public var gitCommit: String?
     /// 手元のコミットにタグが付いているときの名前
     public var gitTag: String?
+    /// いま使っているブランチ。コミットを直接選んでいるときは nil
+    public var gitBranch: String?
+    /// 取ってきた元の場所(https)
+    public var gitRemote: String?
 
     public init() {}
 }
@@ -101,6 +108,12 @@ public struct ToolItem: Codable, Hashable, Identifiable, Sendable {
     public var hints: SourceHints
     /// Pythonのパッケージが入っているPythonのバージョン ("3.12")
     public var pythonVersion: String?
+    /// 更新に使うコマンド(brew・npm・pythonなど)の場所
+    public var toolPath: String? = nil
+    /// Go言語で入れたコマンドの、もとの名前
+    public var goModule: String? = nil
+    /// Homebrewなどが管理しているPythonか
+    public var externallyManaged: Bool? = nil
 
     public init(id: String, kind: ToolKind, name: String, identifier: String? = nil, path: String,
                 publisher: String? = nil, publisherBasis: PublisherBasis? = nil, teamID: String? = nil,
@@ -133,7 +146,7 @@ public struct ToolItem: Codable, Hashable, Identifiable, Sendable {
 }
 
 public enum UpdateSource: String, Codable, Sendable {
-    case sparkle, electron, appStore, github, homebrew, caskCatalog, npm, pypi, system
+    case sparkle, electron, appStore, github, git, homebrew, caskCatalog, npm, pypi, pythonOrg, crates, rubygems, goProxy, system
 
     public var label: String {
         switch self {
@@ -141,6 +154,11 @@ public enum UpdateSource: String, Codable, Sendable {
         case .electron: return "アプリの更新フィード(Electron)"
         case .appStore: return "App Store"
         case .github: return "GitHub"
+        case .git: return "gitの取得元"
+        case .pythonOrg: return "python.org"
+        case .crates: return "crates.io"
+        case .rubygems: return "RubyGems"
+        case .goProxy: return "Goの公開一覧"
         case .homebrew: return "Homebrew"
         case .caskCatalog: return "Homebrewの公開一覧(推定)"
         case .npm: return "npm"
@@ -217,6 +235,10 @@ public struct UpdateResult: Codable, Hashable, Sendable {
     /// 更新元が教えてくれた発行元(App Storeの販売元など)
     public var sellerName: String?
     public var message: String?
+    /// 新しい版に付いているgitのタグ
+    public var latestTag: String? = nil
+    /// Homebrewの公開一覧で見つかった名前
+    public var caskToken: String? = nil
     public var checkedAt: Date
     public var checkedVersionKey: String
 

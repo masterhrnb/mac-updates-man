@@ -30,7 +30,10 @@ struct HomebrewScanner: Sendable {
             throw CommandError(message: "Homebrewの一覧を読めませんでした。\(last)")
         }
         let prefix = ((brew as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
-        return try Self.parse(output.stdout, prefix: prefix)
+        var result = try Self.parse(output.stdout, prefix: prefix)
+        for i in result.formulae.indices { result.formulae[i].toolPath = brew }
+        for i in result.casks.indices { result.casks[i].item.toolPath = brew }
+        return result
     }
 
     static func parse(_ data: Data, prefix: String) throws -> Result {

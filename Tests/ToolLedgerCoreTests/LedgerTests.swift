@@ -32,19 +32,64 @@ final class LedgerTests: TempCase {
         XCTAssertTrue(History.diff(old: [item, other], new: [item], failed: [.npm]).isEmpty, "読めなかっただけでは削除にしない")
     }
 
-    func testCommandsAreQuoted() {
+    private func row(_ item: ToolItem, _ change: (inout UpdateResult) -> Void = { _ in }) -> LedgerRow {
+        var result = UpdateResult(state: .available, latestVersion: "9", checkedVersionKey: item.versionKey)
+        change(&result)
+        return LedgerRow(item: item, result: result, settings: LedgerSettings())
+    }
+
+    func testPlans() {
         var folder = ToolItem(id: "f", kind: .folder, name: "x", path: "/Volumes/My Disk/it's; rm -rf ~")
         folder.hints.gitCommit = "abc"
-        XCTAssertEqual(LedgerRow(item: folder, result: nil, settings: LedgerSettings()).updateCommand,
-                       #"git -C '/Volumes/My Disk/it'\''s; rm -rf ~' pull --ff-only"#)
+        folder.hints.gitBranch = "main"
+        XCTAssertEqual(row(folder).updateCommand, #"/usr/bin/git -C '/Volumes/My Disk/it'\''s; rm -rf ~' pull --ff-only"#)
+        folder.hints.gitTag = "v1"
+        XCTAssertEqual(UpdatePlanner.plan(row(folder) { $0.latestTag = "v2" })?.steps.last, ["-C", folder.path, "checkout", "v2"])
+        XCTAssertNil(UpdatePlanner.plan(row(folder) { $0.latestTag = "--evil" }))
+
+        var npm = ToolItem(id: "n", kind: .npm, name: "a", identifier: "$(evil)", path: "/x", version: "1", installedBy: "npm")
+        XCTAssertNil(row(npm).updateCommand, "npmの場所が分からなければ出さない")
+        npm.toolPath = "/opt/homebrew/bin/npm"
+        XCTAssertEqual(row(npm).updateCommand, "/opt/homebrew/bin/npm install -g '$(evil)@latest'")
+        XCTAssertEqual(UpdatePlanner.rollback(npm, to: "1.0")?.steps, [["install", "-g", "$(evil)@1.0"]])
+        XCTAssertNil(UpdatePlanner.rollback(npm, to: "1.0 --evil"))
+
         // Homebrew側がまだ古いときは、効かないコマンドを出さない
         var app = item
+        app.toolPath = "/opt/homebrew/bin/brew"
         app.brew = BrewInfo(token: "foo", latest: "1.0", outdated: false)
-        XCTAssertNil(LedgerRow(item: app, result: nil, settings: LedgerSettings()).updateCommand)
+        XCTAssertNil(row(app).updateCommand)
         app.brew?.latest = "1.1"
-        XCTAssertEqual(LedgerRow(item: app, result: nil, settings: LedgerSettings()).updateCommand, "brew upgrade --cask foo")
-        let npm = ToolItem(id: "n", kind: .npm, name: "a", identifier: "$(evil)", path: "/x")
-        XCTAssertEqual(LedgerRow(item: npm, result: nil, settings: LedgerSettings()).updateCommand, "npm install -g '$(evil)@latest'")
+        XCTAssertEqual(row(app).updateCommand, "/opt/homebrew/bin/brew upgrade --cask foo")
+        XCTAssertNil(LedgerRow(item: app, result: nil, settings: LedgerSettings()).updateCommand, "更新があると分かっているときだけ")
+
+        var pip = ToolItem(id: "p", kind: .python, name: "x", identifier: "x", path: "/opt/homebrew/lib/python3.12/site-packages", version: "1")
+        pip.toolPath = "/opt/homebrew/bin/python3.12"
+        pip.externallyManaged = true
+        XCTAssertEqual(UpdatePlanner.plan(row(pip))?.steps, [["-m", "pip", "install", "--break-system-packages", "--upgrade", "x"]])
+    }
+
+    func testReinstallIsOnlyForUnmanagedApps() {
+        XCTAssertEqual(UpdatePlanner.reinstall(row(item) { $0.caskToken = "foo" }, brew: "/b/brew")?.steps, [["install", "--cask", "--force", "foo"]])
+        XCTAssertNil(UpdatePlanner.reinstall(row(item) { $0.caskToken = "foo" }, brew: nil))
+        var store = item
+        store.hints.fromAppStore = true
+        XCTAssertNil(UpdatePlanner.reinstall(row(store) { $0.caskToken = "foo" }, brew: "/b/brew"))
+    }
+
+    func testUpdaterRuns() async throws {
+        var r = await Updater().run(UpdatePlan(executable: "/bin/echo", steps: [["一つ"], ["二つ"]]))
+        XCTAssertEqual(r.status, .succeeded)
+        XCTAssertTrue(r.output.contains("二つ"))
+        r = await Updater().run(UpdatePlan(executable: "/bin/sh", steps: [["-c", "exit 3"], ["-c", "echo 動いてはいけない2"]]))
+        XCTAssertEqual(r.status, .failed)
+        XCTAssertFalse(r.output.contains("\n動いてはいけない2"), "失敗したら次へ進まない")
+        r = await Updater().run(UpdatePlan(executable: "/bin/sh", steps: [["-c", "echo 'sudo: a terminal is required to read the password'; exit 1"]]))
+        XCTAssertEqual(r.status, .needsTerminal)
+        let file = try Updater.terminalScript(UpdatePlan(executable: "/bin/echo", steps: [["it's"]]), folder: URL(fileURLWithPath: root))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: file.path))
+        let out = try await ProcessRunner().run("/bin/bash", [file.path], environment: [:], timeout: 10)
+        XCTAssertTrue(out.text.contains("\nit's\n"), out.text)
     }
 
     func testRepoAndURL() {

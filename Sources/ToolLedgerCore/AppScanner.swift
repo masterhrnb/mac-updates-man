@@ -3,6 +3,7 @@ import Foundation
 /// アプリ(.app)を探して、名前・バージョン・発行元・更新情報の置き場所を読む。
 struct AppScanner: Sendable {
     let runner: CommandRunning
+    var home = NSHomeDirectory()
 
     func scan(roots: [String]) async -> [ToolItem] {
         // 別名(シンボリックリンク)と本体の両方があれば、本体だけを載せる
@@ -36,7 +37,7 @@ struct AppScanner: Sendable {
     }
 
     func inspect(_ path: String) async -> ToolItem? {
-        guard var item = Self.readBundle(path) else { return nil }
+        guard var item = Self.readBundle(path, home: home) else { return nil }
         if let signature = await CodeSignature.read(path, runner: runner) {
             item.publisher = signature.publisher
             item.publisherBasis = signature.publisher == nil ? nil : .signature
@@ -47,7 +48,7 @@ struct AppScanner: Sendable {
     }
 
     /// Info.plistなど、ファイルを読むだけで分かる分
-    static func readBundle(_ path: String) -> ToolItem? {
+    static func readBundle(_ path: String, home: String = NSHomeDirectory()) -> ToolItem? {
         let fm = FileManager.default
         var contents = path + "/Contents"
         var hints = SourceHints()
@@ -79,6 +80,10 @@ struct AppScanner: Sendable {
             guard let v = info[key] else { return nil }
             let s = "\(v)".trimmingCharacters(in: .whitespacesAndNewlines)
             return s.isEmpty ? nil : s
+        }
+        if hints.sparkleFeed == nil, !hints.fromAppStore {
+            hints.sparkleFeed = EmbeddedFeed.find(app: contents, bundleID: text("CFBundleIdentifier"),
+                                                  executable: text("CFBundleExecutable"), home: home)
         }
         let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         var item = ToolItem(id: "app:\(path)", kind: .app, name: file, identifier: text("CFBundleIdentifier"),

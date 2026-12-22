@@ -55,12 +55,19 @@ struct FolderScanner: Sendable {
         if let git = GitFolder.read(path) {
             item.hints.gitCommit = git.commit
             item.hints.gitTag = git.tag
+            item.hints.gitBranch = git.branch
+            item.hints.gitRemote = GitRemote.httpsURL(git.originURL)
             if item.version == nil, let tag = git.tag { item.version = Version.fromTag(tag) }
             item.build = git.commit.map { String($0.prefix(7)) }
             if let repo = TextTools.githubRepo(git.originURL) {
                 item.hints.githubRepo = repo
                 item.homepage = "https://github.com/\(repo)"
                 item.publisher = repo.split(separator: "/").first.map(String.init)
+                item.publisherBasis = .inferred
+            } else if let remote = item.hints.gitRemote, let url = URL(string: remote) {
+                // GitHub以外(GitLab、Hugging Faceなど)
+                item.homepage = remote.hasSuffix(".git") ? String(remote.dropLast(4)) : remote
+                item.publisher = url.pathComponents.dropFirst().first
                 item.publisherBasis = .inferred
             }
         }
@@ -92,6 +99,7 @@ struct GitFolder: Equatable {
     var originURL: String?
     var commit: String?
     var tag: String?
+    var branch: String?
 
     static func read(_ path: String) -> GitFolder? {
         let fm = FileManager.default
@@ -132,6 +140,7 @@ struct GitFolder: Equatable {
         if let head = text(gitDir + "/HEAD")?.trimmingCharacters(in: .whitespacesAndNewlines) {
             if head.hasPrefix("ref: ") {
                 let ref = String(head.dropFirst(5))
+                if ref.hasPrefix("refs/heads/") { result.branch = String(ref.dropFirst(11)) }
                 result.commit = text(common + "/" + ref)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? packed[ref]
             } else if head.count >= 40 {
                 result.commit = head

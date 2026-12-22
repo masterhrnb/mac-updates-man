@@ -56,11 +56,19 @@ struct NpmScanner: Sendable {
         return roots.flatMap { root -> [ToolItem] in
             let real = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
             guard seen.insert(real).inserted else { return [] }
-            return Self.packages(in: root)
+            let prefix = ((root as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
+            let volta = root.contains("/.volta/")
+            let tool = volta ? ToolFinder.find("volta", home: home) : "\(prefix)/bin/npm"
+            return Self.packages(in: root).map { item in
+                var item = item
+                if volta { item.installedBy = "volta" }
+                if let tool, FileManager.default.isExecutableFile(atPath: tool) { item.toolPath = tool }
+                return item
+            }
         }
     }
 
-    static func packages(in root: String) -> [ToolItem] {
+    static func packages(in root: String, linksAreLocal: Bool = true) -> [ToolItem] {
         let fm = FileManager.default
         var dirs: [String] = []
         for name in ((try? fm.contentsOfDirectory(atPath: root)) ?? []).sorted() where !name.hasPrefix(".") {
@@ -93,7 +101,7 @@ struct NpmScanner: Sendable {
             }
             if let home = TextTools.webURL(json["homepage"].string) { item.homepage = home.absoluteString }
             // npm link でつないだ自作のものは、公開版と比べない
-            if (try? fm.destinationOfSymbolicLink(atPath: dir)) != nil {
+            if linksAreLocal, (try? fm.destinationOfSymbolicLink(atPath: dir)) != nil {
                 item.note = "手元のフォルダにつないだもの(npm link)です"
                 item.identifier = nil
             }
@@ -136,15 +144,24 @@ struct PythonScanner: Sendable {
         var seen = Set<String>()
         for site in sitePatterns.flatMap({ Glob.expand($0, home: home) }) {
             guard seen.insert(URL(fileURLWithPath: site).resolvingSymlinksInPath().path).inserted else { continue }
-            items += Self.packages(in: site)
+            let python = Self.interpreter(for: site)
+            let managed = python.map(Self.isExternallyManaged) ?? false
+            items += Self.packages(in: site).map { item in
+                var item = item
+                item.toolPath = python
+                if managed { item.externallyManaged = true }
+                return item
+            }
         }
         for (tool, pattern) in Self.toolPatterns {
+            let command = ToolFinder.find(tool, home: home)
             for venv in Glob.expand(pattern, home: home) {
                 let wanted = Self.normalize((venv as NSString).lastPathComponent)
                 for site in Glob.expand(venv + "/lib/python*/site-packages", home: home) {
                     for var item in Self.packages(in: site) where Self.normalize(item.name) == wanted {
                         item.isDependency = false
                         item.installedBy = tool
+                        item.toolPath = command
                         item.path = venv
                         item.id = "python:\(venv)"
                         items.append(item)
@@ -153,6 +170,28 @@ struct PythonScanner: Sendable {
             }
         }
         return items
+    }
+
+    /// そのパッケージを使っているPython本体
+    static func interpreter(for site: String) -> String? {
+        guard let version = pythonVersion(from: site) else { return nil }
+        let name = "python\(version)"
+        var candidates: [String] = []
+        if site.contains("/Library/Python/") {
+            candidates = ["/Library/Frameworks/Python.framework/Versions/\(version)/bin/\(name)", "/opt/homebrew/bin/\(name)",
+                          "/usr/local/bin/\(name)"]
+            if version == "3.9" { candidates.append("/usr/bin/python3") }
+        } else if let range = site.range(of: "/lib/python", options: .backwards) {
+            candidates = ["\(site[..<range.lowerBound])/bin/\(name)"]
+        }
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func isExternallyManaged(_ python: String) -> Bool {
+        let real = URL(fileURLWithPath: python).resolvingSymlinksInPath()
+        let version = pythonVersion(from: python.replacingOccurrences(of: "/bin/python", with: "/bin/")) ?? "3"
+        let lib = real.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("lib/python\(version)/EXTERNALLY-MANAGED")
+        return FileManager.default.fileExists(atPath: lib.path)
     }
 
     static func normalize(_ name: String) -> String {
@@ -234,11 +273,13 @@ struct CommandScanner: Sendable {
     static let patterns = ["/usr/local/bin", "~/.local/bin", "~/bin", "~/.cargo/bin", "~/go/bin"]
     /// ここにつながっているものは、ほかの種類で載せている
     static let managed = ["/Cellar/", "/Caskroom/", "/Homebrew/", "/node_modules/", "/pipx/", "/uv/tools/",
-                          "/uv/python/", ".app/", "/Library/Frameworks/", "/site-packages/", "/.volta/", "/.nvm/"]
+                          "/uv/python/", ".app/", "/Library/Frameworks/", "/site-packages/", "/.volta/", "/.nvm/", "/ruby/gems/"]
 
     let home: String
     let runner: CommandRunning
     var patterns = CommandScanner.patterns
+    /// ほかの種類で載せているコマンドの名前(~/.cargo/bin の中)
+    var cargoBins: Set<String> = []
 
     func scan() async -> [ToolItem] {
         let fm = FileManager.default
@@ -252,6 +293,7 @@ struct CommandScanner: Sendable {
                 guard fm.fileExists(atPath: real, isDirectory: &isDir), !isDir.boolValue,
                       fm.isExecutableFile(atPath: real), !Self.managed.contains(where: real.contains),
                       !real.hasPrefix("/usr/bin/"), !real.hasPrefix("/System/"),
+                      !(dir.hasSuffix("/.cargo/bin") && cargoBins.contains(name)),
                       seen.insert(real).inserted else { continue }
                 var item = ToolItem(id: "command:\(path)", kind: .command, name: name, path: path,
                                     version: Self.version(inPath: real))
@@ -259,8 +301,31 @@ struct CommandScanner: Sendable {
                 found.append(item)
             }
         }
+        let go = ToolFinder.find("go", home: home)
         return await concurrentMap(found, limit: 8) { item in
             var item = item
+            let real = URL(fileURLWithPath: item.path).resolvingSymlinksInPath().path
+            if let receipt = await PackageReceipt.owner(of: real, runner: runner) {
+                item.installedBy = "インストーラ(\(receipt.id ?? ""))"
+                if item.version == nil { item.version = receipt.version }
+            }
+            if let known = KnownCommand.table[item.name] {
+                item.publisher = known.publisher
+                item.publisherBasis = .inferred
+                item.homepage = known.homepage
+            }
+            if item.path.contains("/go/bin/"), let go, let info = await GoBinary.read(real, go: go, runner: runner) {
+                item.identifier = info.module
+                item.goModule = info.install
+                item.version = info.version
+                item.toolPath = go
+                item.installedBy = "go install"
+                if let repo = TextTools.githubRepo("https://" + info.module) {
+                    item.homepage = "https://github.com/\(repo)"
+                    item.publisher = repo.split(separator: "/").first.map(String.init)
+                    item.publisherBasis = .inferred
+                }
+            }
             guard Self.isMachO(item.path) else { return item }
             if let sign = await CodeSignature.read(item.path, runner: runner), let who = sign.publisher {
                 item.publisher = who

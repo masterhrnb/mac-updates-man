@@ -31,6 +31,10 @@ public struct LedgerSettings: Codable, Equatable, Sendable {
     public var country: String = "jp"
     public var checkOnLaunch = true
     public var showDependencies = false
+    /// `--version` で聞いた版
+    public var askedVersions: [String: AskedVersion] = [:]
+    public var showMenuBar = true
+    public var notify = false
 
     public init() {}
 
@@ -46,7 +50,27 @@ public struct LedgerSettings: Codable, Equatable, Sendable {
         country = try c.decodeIfPresent(String.self, forKey: .country) ?? d.country
         checkOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .checkOnLaunch) ?? d.checkOnLaunch
         showDependencies = try c.decodeIfPresent(Bool.self, forKey: .showDependencies) ?? d.showDependencies
+        askedVersions = try c.decodeIfPresent([String: AskedVersion].self, forKey: .askedVersions) ?? d.askedVersions
+        showMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showMenuBar) ?? d.showMenuBar
+        notify = try c.decodeIfPresent(Bool.self, forKey: .notify) ?? d.notify
     }
+}
+
+/// コマンドに聞いた版。ファイルが入れ替わったら使わない。
+public struct AskedVersion: Codable, Hashable, Sendable {
+    public var version: String
+    public var modified: Double
+
+    public init(version: String, path: String) {
+        self.version = version
+        modified = Self.stamp(path)
+    }
+    static func stamp(_ path: String) -> Double {
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let date = (try? FileManager.default.attributesOfItem(atPath: real))?[.modificationDate] as? Date
+        return (date?.timeIntervalSince1970 ?? 0).rounded()
+    }
+    func isValid(for path: String) -> Bool { modified != 0 && modified == Self.stamp(path) }
 }
 
 public struct ScanReport: Sendable {
@@ -72,8 +96,10 @@ public struct InventoryScanner: Sendable {
     public func scan(settings: LedgerSettings, previous: [ToolItem] = [], refreshHomebrew: Bool = false) async -> ScanReport {
         var failures: [ToolKind: String] = [:]
         let folderParents = settings.toolFolders.filter(\.listsChildren).map(\.path)
-        async let appsTask = AppScanner(runner: runner).scan(roots: appRoots + settings.appFolders + folderParents)
-        async let commandsTask = CommandScanner(home: home, runner: runner).scan()
+        let cargo = CargoScanner(home: home).scan()
+        async let systemTask = SystemScanner(runner: runner).scan()
+        async let appsTask = AppScanner(runner: runner, home: home).scan(roots: appRoots + settings.appFolders + folderParents)
+        async let commandsTask = CommandScanner(home: home, runner: runner, cargoBins: cargo.bins).scan()
 
         var formulae: [ToolItem] = []
         var casks: [HomebrewScanner.Cask] = []
@@ -92,8 +118,17 @@ public struct InventoryScanner: Sendable {
         var items = Self.merge(apps: await appsTask, casks: casks)
         items += formulae
         items += NpmScanner(home: home).scan()
+        items += NodeManagerScanner(home: home).scan()
         items += PythonScanner(home: home).scan()
-        items += await commandsTask
+        items += cargo.items
+        items += GemScanner(home: home).scan()
+        items += await commandsTask.map { item in
+            guard item.version == nil, let asked = settings.askedVersions[item.id], asked.isValid(for: item.path) else { return item }
+            var item = item
+            item.version = asked.version
+            return item
+        }
+        items += await systemTask
         items += folders.items
 
         // 読めなかった種類と、外れているディスクの分は、前回の情報を残す
@@ -137,6 +172,7 @@ public struct InventoryScanner: Sendable {
                 apps[i].brew = cask.item.brew
                 apps[i].installedBy = "Homebrew(cask: \(cask.item.identifier ?? ""))"
                 apps[i].homepage = cask.item.homepage
+                apps[i].toolPath = cask.item.toolPath
                 if apps[i].note == nil { apps[i].note = cask.item.note }
                 merged = true
             }
@@ -263,27 +299,7 @@ public struct LedgerRow: Identifiable, Hashable, Sendable {
     }
 
     /// 自分でターミナルに貼って使う、更新のコマンド
-    public var updateCommand: String? {
-        switch item.kind {
-        case .formula: return item.brew.map { "brew upgrade \(TextTools.shellQuote($0.token))" }
-        case .app:
-            // Homebrewの一覧にまだ新しい版がないときは、コマンドを打っても上がらない
-            guard let brew = item.brew, let latest = brew.latest,
-                  Version.caskState(cask: latest, short: item.version, build: item.build) == .available else { return nil }
-            return "brew upgrade --cask \(TextTools.shellQuote(brew.token))"
-        case .cask: return item.brew.map { "brew upgrade --cask \(TextTools.shellQuote($0.token))" }
-        case .npm: return item.identifier.map { "npm install -g \(TextTools.shellQuote($0 + "@latest"))" }
-        case .python:
-            guard let name = item.identifier.map(TextTools.shellQuote) else { return nil }
-            if item.installedBy == "pipx" { return "pipx upgrade \(name)" }
-            if item.installedBy == "uv" { return "uv tool upgrade \(name)" }
-            return "python\(item.pythonVersion ?? "3") -m pip install --upgrade \(name)"
-        case .folder:
-            return item.hints.gitCommit != nil && item.hints.gitTag == nil
-                ? "git -C \(TextTools.shellQuote(item.path)) pull --ff-only" : nil
-        case .command: return nil
-        }
-    }
+    public var updateCommand: String? { UpdatePlanner.plan(self)?.display }
 }
 
 // MARK: - 保存
