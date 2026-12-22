@@ -47,3 +47,19 @@ jobs:
           cliclick c:100,567; sleep 2; shot a6
           osascript -e 'tell application "System Events" to keystroke "," using command down'; sleep 2; cliclick c:541,117; sleep 1; shot a7
           hdiutil detach -quiet /Volumes/LedgerDisk -force; $T scan | grep LedgerDisk; $T scan --json | grep -A3 isMissing.*true | head; echo "=== detached"
+  more:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          swift build -c release --product toolledger 2>&1 | grep -E "error|complete"
+          export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"
+          npm i -g pnpm >/dev/null 2>&1; brew install bun uv >/dev/null 2>&1 || (brew tap oven-sh/bun; brew install bun) >/dev/null 2>&1
+          export PNPM_HOME="$HOME/Library/pnpm"; export PATH="$PNPM_HOME:$PNPM_HOME/bin:$PATH"; mkdir -p "$PNPM_HOME"
+          pnpm add -g cowsay@1.5.0 2>&1 | tail -2; bun add -g figlet@1.6.0 2>&1 | tail -2; yarn global add is-odd@2.0.0 2>&1 | tail -2
+          uv tool install pycowsay==0.0.0.1 2>&1 | tail -2
+          which gem cargo; gem install paint -v 2.2.0 --no-document 2>&1 | tail -1; (command -v cargo || brew install rust >/dev/null 2>&1); cargo install hexyl --version 0.14.0 --locked 2>&1 | tail -1
+          T=.build/release/toolledger; $T check | grep -iE "cowsay|figlet|is-odd|paint|hexyl"
+          $T update cowsay figlet is-odd pycowsay paint hexyl --yes 2>&1 | grep -vE "^ *Compiling| Downloaded" | tail -70
