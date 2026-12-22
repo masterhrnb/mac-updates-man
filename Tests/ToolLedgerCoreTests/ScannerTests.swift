@@ -9,6 +9,7 @@ final class ScannerTests: TempCase {
         try write("Apps/Sub/Bar.app/Contents/Resources/app-update.yml", "provider: github\nowner: acme\nrepo: bar\n")
         try writeApp("Apps/Foo.app/Contents/Helpers/Inner.app", id: "x.y.z", short: "1", build: "1")
         try write("Apps/Broken.app/readme.txt", "")
+        try FileManager.default.createSymbolicLink(atPath: root + "/Apps/Alias.app", withDestinationPath: root + "/Apps/Foo.app")
         let sign = """
         Identifier=com.example.foo
         Authority=Developer ID Application: Example, Inc. (ABCDE12345)

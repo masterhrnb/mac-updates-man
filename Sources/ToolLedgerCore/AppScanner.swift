@@ -5,10 +5,12 @@ struct AppScanner: Sendable {
     let runner: CommandRunning
 
     func scan(roots: [String]) async -> [ToolItem] {
+        // 別名(シンボリックリンク)と本体の両方があれば、本体だけを載せる
+        let all = roots.flatMap { Self.findApps(in: $0) }
+        let isLink = { (path: String) in (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil }
         var seen = Set<String>()
-        var paths: [String] = []
-        for root in roots {
-            for path in Self.findApps(in: root) where seen.insert(path).inserted { paths.append(path) }
+        let paths = (all.filter { !isLink($0) } + all.filter(isLink)).filter {
+            seen.insert(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path).inserted
         }
         return await concurrentMap(paths, limit: 8) { await self.inspect($0) }.compactMap { $0 }
     }

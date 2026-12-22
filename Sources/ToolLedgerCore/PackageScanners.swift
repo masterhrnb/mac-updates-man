@@ -234,7 +234,7 @@ struct CommandScanner: Sendable {
     static let patterns = ["/usr/local/bin", "~/.local/bin", "~/bin", "~/.cargo/bin", "~/go/bin"]
     /// ここにつながっているものは、ほかの種類で載せている
     static let managed = ["/Cellar/", "/Caskroom/", "/Homebrew/", "/node_modules/", "/pipx/", "/uv/tools/",
-                          "/uv/python/", ".app/", "/Python.framework/", "/site-packages/", "/.volta/", "/.nvm/"]
+                          "/uv/python/", ".app/", "/Library/Frameworks/", "/site-packages/", "/.volta/", "/.nvm/"]
 
     let home: String
     let runner: CommandRunning

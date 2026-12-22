@@ -117,7 +117,12 @@ public final class UpdateChecker: @unchecked Sendable {
         if item.brew != nil, let r = settle(homebrewCask(item)) { return r }
         if let r = settle(await attempt(.caskCatalog) { try await self.catalog(item, token: nil) }) { return r }
         if item.identifier?.hasPrefix("com.apple.") == true {
-            return UpdateResult(state: .system, source: .system, message: "Appleのアプリです。macOSの更新で新しくなります")
+            // Safariのように、本体がシステムの中にあるもの
+            if URL(fileURLWithPath: item.path).resolvingSymlinksInPath().path.hasPrefix("/System/") {
+                return UpdateResult(state: .system, source: .system, message: "macOSの更新で新しくなります")
+            }
+            // Appleのサイトから入れたXcodeなど
+            if let r = settle(await attempt(.appStore) { try await self.appStore(item) }) { return r }
         }
         return failure ?? noSource("更新元が見つかりませんでした。「情報を直す」で指定できます")
     }
@@ -214,7 +219,7 @@ public final class UpdateChecker: @unchecked Sendable {
             return noSource("App Store(\(system.country))に見つかりませんでした。配布が終わったか、別の国のストアのアプリです")
         }
         var result = UpdateResult(state: Self.compared(item.version, latest), latestVersion: latest,
-                                  pageURL: app["trackViewUrl"].string?.replacingOccurrences(of: "?uo=4", with: "?mt=12"),
+                                  pageURL: app["trackViewUrl"].string?.replacingOccurrences(of: "&uo=4", with: ""),
                                   notes: TextTools.clip(app["releaseNotes"].string),
                                   publishedAt: app["currentVersionReleaseDate"].string,
                                   sellerName: app["sellerName"].string)
@@ -385,22 +390,18 @@ public final class UpdateChecker: @unchecked Sendable {
     }
 
     func github(_ item: ToolItem, repo: String) async throws -> UpdateResult {
-        let release = try await latestRelease(repo)
-        let page = release.url ?? "https://github.com/\(repo)"
-        var result = UpdateResult(state: .incomparable, latestVersion: release.tag.map { Version.fromTag($0) ?? $0 },
-                                  pageURL: page, notes: TextTools.clip(release.notes), publishedAt: release.date)
-
         // gitで取ってきたフォルダは、手元のコミットと公開中の先頭を比べる
         if let commit = item.hints.gitCommit, item.hints.gitTag == nil, repo == item.hints.githubRepo {
             let r = try await fetch(URL(string: "https://api.github.com/repos/\(repo)/compare/\(commit)...HEAD")!,
                                     headers: Self.githubHeaders)
+            var result = UpdateResult(state: .incomparable, pageURL: "https://github.com/\(repo)")
             switch r.status {
             case 200:
                 let ahead = JSON(data: r.body)?["ahead_by"].int ?? 0
                 result.state = ahead > 0 ? .available : .current
                 result.message = ahead > 0 ? "手元より新しい変更が\(ahead)件あります" : "手元は公開中の先頭と同じです"
                 if ahead > 0 {
-                    result.latestVersion = [result.latestVersion, "+\(ahead)件の変更"].compactMap { $0 }.joined(separator: " / ")
+                    result.latestVersion = "+\(ahead)件の変更"
                     result.notesURL = "https://github.com/\(repo)/compare/\(commit)...HEAD"
                 }
             case 404: result.message = "手元のコミットがGitHubにないため、比べられません"
@@ -409,9 +410,13 @@ public final class UpdateChecker: @unchecked Sendable {
             }
             return result
         }
+        let release = try await latestRelease(repo)
         guard let tag = release.tag else {
             return noSource("GitHubに公開版(Release)がありません")
         }
+        var result = UpdateResult(state: .incomparable, latestVersion: Version.fromTag(tag) ?? tag,
+                                  pageURL: release.url ?? "https://github.com/\(repo)",
+                                  notes: TextTools.clip(release.notes), publishedAt: release.date)
         let installed = item.hints.gitTag.flatMap(Version.fromTag) ?? item.version
         result.state = Self.compared(installed, Version.fromTag(tag) ?? tag)
         if result.state == .incomparable {

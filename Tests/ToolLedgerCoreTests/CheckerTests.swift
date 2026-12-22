@@ -87,9 +87,12 @@ final class CheckerTests: XCTestCase {
         XCTAssertEqual(r.latestVersion, "2.0")
         var apple = app("18", "1")
         apple.identifier = "com.apple.Safari"
-        apple.path = "/Applications/Safari.app"
+        apple.path = "/System/Applications/Calendar.app"
         r = await checker(pages).check(apple, custom: nil)
         XCTAssertEqual(r.state, .system)
+        apple.path = "/Applications/Xcode-example.app"
+        r = await checker(pages).check(apple, custom: nil)
+        XCTAssertEqual(r.state, .noSource, "macOSと一緒には更新されないAppleのアプリ")
     }
 
     func testSelfUpdatedCaskIsNotReportedAsOld() {
@@ -139,10 +142,10 @@ final class CheckerTests: XCTestCase {
         let release = "https://api.github.com/repos/acme/song/releases/latest"
         let compare = "https://api.github.com/repos/acme/song/compare/abc...HEAD"
         let json = FakeHTTP.ok(#"{"tag_name":"v1.6.0","body":"notes","html_url":"https://github.com/acme/song/releases/tag/v1.6.0"}"#)
-        var r = await checker([release: json, compare: FakeHTTP.ok(#"{"ahead_by":12}"#)]).check(item, custom: nil)
+        var r = await checker([compare: FakeHTTP.ok(#"{"ahead_by":12}"#)]).check(item, custom: nil)
         XCTAssertEqual(r.state, .available)
-        XCTAssertEqual(r.latestVersion, "1.6.0 / +12件の変更")
-        r = await checker([release: json, compare: FakeHTTP.ok(#"{"ahead_by":0}"#)]).check(item, custom: nil)
+        XCTAssertEqual(r.latestVersion, "+12件の変更")
+        r = await checker([compare: FakeHTTP.ok(#"{"ahead_by":0}"#)]).check(item, custom: nil)
         XCTAssertEqual(r.state, .current)
         // タグで固定しているときは、公開版どうしを比べる
         item.hints.gitTag = "v1.6.0"
