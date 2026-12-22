@@ -17,7 +17,7 @@ jobs:
           (npm install -g cowsay@1.5.0; pipx install black==24.1.0; /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -m pip install six==1.15.0) >/dev/null 2>&1 &
           (curl -sLo r.dmg https://github.com/rxhanson/Rectangle/releases/download/v0.80/Rectangle0.80.dmg && hdiutil attach -quiet -mountpoint /tmp/r r.dmg && cp -R /tmp/r/Rectangle.app /Applications/) &
           (brew install cliclick hello go >/dev/null 2>&1; V=$(ls /opt/homebrew/Cellar/hello); mv /opt/homebrew/Cellar/hello/$V /opt/homebrew/Cellar/hello/2.10; brew unlink hello; brew link hello; brew install --cask visual-studio-code; rm -rf /opt/homebrew/Caskroom/visual-studio-code; GOBIN=$HOME/go/bin /opt/homebrew/bin/go install github.com/rakyll/hey@v0.1.3) >/dev/null 2>&1 &
-          (hdiutil create -quiet -size 60m -fs APFS -volname LedgerDisk disk.dmg; hdiutil attach -quiet disk.dmg; git clone -q --depth 5 https://github.com/ace-step/ACE-Step-1.5 /Volumes/LedgerDisk/ACE; git clone -q --depth 3 https://gitlab.com/gitlab-org/cli.git /Volumes/LedgerDisk/glab; df -h /Volumes/LedgerDisk; ls /Volumes/LedgerDisk) &
+          (hdiutil create -quiet -size 900m -fs APFS -volname LedgerDisk disk.dmg; hdiutil attach -quiet disk.dmg; git clone -q --depth 5 https://github.com/ace-step/ACE-Step-1.5 /Volumes/LedgerDisk/ACE; git clone -q --depth 3 https://gitlab.com/gitlab-org/cli.git /Volumes/LedgerDisk/glab; df -h /Volumes/LedgerDisk; ls /Volumes/LedgerDisk) &
           wait
           git -C /Volumes/LedgerDisk/ACE reset -q --hard HEAD~2; git -C /Volumes/LedgerDisk/glab reset -q --hard HEAD~1; mkdir -p ~/.cargo; echo ok
       - run: |
@@ -25,20 +25,50 @@ jobs:
           export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"; mkdir -p "$TOOLLEDGER_HOME"
           echo '{"toolFolders":[{"path":"/Volumes/LedgerDisk","listsChildren":true}]}' > "$TOOLLEDGER_HOME/settings.json"
           T=.build/release/toolledger
-          $T check | grep -vE 'certifi|最新.Homebrewのコマンド'
+          $T check | grep -vE '^(最新|macOSが古い)'
           echo "=== updates"; $T update cowsay black six ACE glab hello hey --yes 2>&1 | grep -vE '^(==>|  |npm)' | tail -60
           echo "=== reinstall"; $T update Rectangle "Visual Studio Code" --homebrew --yes 2>&1 | tail -14
           echo "=== gui"
           npm install -g cowsay@1.5.0 >/dev/null 2>&1
-          open --env TOOLLEDGER_HOME="$TOOLLEDGER_HOME" build/ToolLedger.app; sleep 28
+          open --env TOOLLEDGER_HOME="$TOOLLEDGER_HOME" build/ToolLedger.app; for i in $(seq 70); do grep -q checkedAt "$TOOLLEDGER_HOME/snapshot.json" 2>/dev/null && break; sleep 1; done; sleep 2; echo "waited $i"
           shot() { screencapture -x "$1.png"; sips -s format jpeg -s formatOptions 50 --resampleWidth 1400 "$1.png" --out "$1.jpg" >/dev/null; echo "IMG $1 $(base64 -i "$1.jpg" | tr -d '\n')"; }
           ui() { osascript -e "tell application \"System Events\" to tell process \"ToolLedger\" to $1"; }
-          shot a1
-          cliclick c:400,122; sleep 2; shot a2
-          ui 'click (first button of (every button of scroll area 1 of splitter group 1 of group 1 of splitter group 1 of group 1 of window 1))' >/dev/null 2>&1
-          cliclick c:830,177; sleep 3; shot a3
-          osascript -e 'tell application "System Events" to keystroke return'; sleep 1
-          cliclick c:745,560; sleep 25; shot a4
-          osascript -e 'tell application "System Events" to keystroke return'; sleep 2
-          cliclick c:100,482; sleep 2; shot a5
-          hdiutil detach -quiet /Volumes/LedgerDisk -force; $T scan | grep Ledger; echo "=== detached"
+          osascript -e 'tell application "ToolLedger" to activate'; sleep 1
+          cliclick c:830,52; sleep 1; osascript -e 'tell application "System Events" to keystroke "cowsay"'; sleep 2
+          cliclick c:400,122; sleep 2; shot a1
+          osascript -e 'tell application "System Events" to tell process "ToolLedger" to get entire contents of window 1' | tr ',' '\n' | grep button | head -30
+          B=$(osascript -e 'tell application "System Events" to tell process "ToolLedger"
+            repeat with e in (entire contents of window 1)
+              try
+                if role of e is "AXButton" and (name of e is "更新する…" or title of e is "更新する…") then
+                  click e
+                  return "clicked"
+                end if
+              end try
+            end repeat
+          end tell' 2>&1); echo "B=$B"; sleep 2; shot a2
+          B=$(osascript -e 'tell application "System Events" to tell process "ToolLedger"
+            repeat with e in (entire contents of sheet 1 of window 1)
+              try
+                if role of e is "AXButton" and name of e contains "件を更新する" then
+                  click e
+                  return "clicked"
+                end if
+              end try
+            end repeat
+          end tell' 2>&1); echo "B=$B"; sleep 20; shot a3
+          osascript -e 'tell application "System Events" to keystroke return'; sleep 2; shot a4
+          osascript -e 'tell application "System Events" to tell process "ToolLedger"
+            repeat with e in (entire contents of window 1)
+              try
+                if role of e is "AXButton" and name of e is "情報を直す…" then
+                  click e
+                  return "clicked"
+                end if
+              end try
+            end repeat
+          end tell'; sleep 2; shot a5
+          osascript -e 'tell application "System Events" to key code 53'; sleep 1
+          cliclick c:100,567; sleep 2; shot a6
+          osascript -e 'tell application "System Events" to keystroke "," using command down'; sleep 2; cliclick c:540,160; sleep 1; shot a7
+          hdiutil detach -quiet /Volumes/LedgerDisk -force; $T scan | grep LedgerDisk; $T scan --json | grep -A3 isMissing.*true | head; echo "=== detached"

@@ -24,7 +24,10 @@ struct ToolLedgerApp: App {
             }
         }
 
-        MenuBarExtra(isInserted: $model.settings.showMenuBar) {
+        // 同じ値の書き戻しで画面の更新が止まらなくなるのを防ぐ
+        MenuBarExtra(isInserted: Binding(get: { model.settings.showMenuBar }, set: { shown in
+            if shown != model.settings.showMenuBar { model.settings.showMenuBar = shown }
+        })) {
             MenuBarContent().environmentObject(model)
         } label: {
             let count = model.rows(for: .updates).count

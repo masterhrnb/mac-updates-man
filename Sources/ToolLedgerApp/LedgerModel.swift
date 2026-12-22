@@ -52,7 +52,7 @@ final class LedgerModel: ObservableObject {
     @Published private(set) var rows: [LedgerRow] = []
     @Published private(set) var history: [HistoryEvent] = []
     @Published private(set) var snapshot = Snapshot()
-    @Published var settings: LedgerSettings { didSet { settingsChanged() } }
+    @Published var settings: LedgerSettings { didSet { if settings != oldValue { settingsChanged() } } }
     @Published var filter: SidebarFilter = .all
     @Published var search = ""
     @Published var selection: LedgerRow.ID?

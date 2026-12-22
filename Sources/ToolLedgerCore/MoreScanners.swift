@@ -84,7 +84,7 @@ struct GemScanner: Sendable {
     static let bundled: Set<String> = ["minitest", "power_assert", "rake", "test-unit", "rexml", "rss", "net-ftp", "net-imap", "net-pop",
                                        "net-smtp", "matrix", "prime", "rbs", "typeprof", "debug", "racc", "mutex_m", "getoptlong",
                                        "base64", "bigdecimal", "observer", "abbrev", "rinda", "drb", "nkf", "syslog", "csv", "repl_type_completor",
-                                       "bundler", "irb", "reline", "rdoc", "logger", "ostruct", "pstore", "benchmark", "fiddle", "readline"]
+                                       "bundler", "irb", "net-telnet", "xmlrpc", "did_you_mean", "rubygems-update", "net-http", "sqlite3", "reline", "rdoc", "logger", "ostruct", "pstore", "benchmark", "fiddle", "readline"]
     let home: String
     var patterns = GemScanner.patterns
 
@@ -98,7 +98,7 @@ struct GemScanner: Sendable {
                 let text = String(decoding: data, as: UTF8.self)
                 guard let name = Self.first("s\\.name = \"([^\"]+)\"", text), let version = Self.first("s\\.version = \"([^\"]+)\"", text)
                 else { continue }
-                used.formUnion(Self.all("add_(?:runtime_)?dependency\\(%q<([^>]+)>", text).filter { $0 != name })
+                used.formUnion(Self.all("add_(?:runtime_)?dependency\\(\\s*(?:%q<|\")([^>\"]+)", text).filter { $0 != name })
                 if let old = newest[name]?.version, !Version.isNewer(version, than: old) { continue }
                 let root = (dir as NSString).deletingLastPathComponent
                 var item = ToolItem(id: "gem:\(root):\(name)", kind: .gem, name: name, identifier: name,
@@ -106,7 +106,7 @@ struct GemScanner: Sendable {
                                     homepage: TextTools.webURL(Self.first("s\\.homepage = \"([^\"]+)\"", text))?.absoluteString,
                                     installedBy: "gem")
                 if let who = Self.first("s\\.authors = \\[\"([^\"]+)\"", text) {
-                    item.publisher = who
+                    item.publisher = Self.unescape(who)
                     item.publisherBasis = .declared
                 }
                 item.toolPath = Self.gemCommand(for: root)
@@ -118,6 +118,22 @@ struct GemScanner: Sendable {
                 return item
             }
         }
+    }
+
+    /// "Dur\\xC3\\xA1n" のように書かれた文字を元に戻す
+    static func unescape(_ s: String) -> String {
+        var bytes: [UInt8] = []
+        var rest = Substring(s)
+        while let c = rest.first {
+            if rest.hasPrefix("\\x"), let byte = UInt8(rest.dropFirst(2).prefix(2), radix: 16) {
+                bytes.append(byte)
+                rest = rest.dropFirst(4)
+            } else {
+                bytes += Array(String(c).utf8)
+                rest = rest.dropFirst()
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// そのgemを入れたRubyの gem コマンド
@@ -150,7 +166,9 @@ struct SystemScanner: Sendable {
                               publisher: "Apple", publisherBasis: .inferred, version: number, installedBy: "ソフトウェアアップデート")]
         if let out = try? await runner.run("/usr/sbin/pkgutil", ["--pkg-info", "com.apple.pkg.CLTools_Executables"],
                                            environment: [:], timeout: 10), out.status == 0,
-           let version = PackageReceipt.parse(out.text).version {
+           let full = PackageReceipt.parse(out.text).version {
+            // "16.4.0.0.1.1747106510" の後ろは組み立て番号
+            let version = full.split(separator: ".").prefix(2).joined(separator: ".")
             items.append(ToolItem(id: "system:clt", kind: .system, name: "Command Line Tools", identifier: "Command Line Tools",
                                   path: "/Library/Developer/CommandLineTools", publisher: "Apple", publisherBasis: .inferred,
                                   version: version, installedBy: "ソフトウェアアップデート"))

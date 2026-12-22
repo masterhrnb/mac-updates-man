@@ -132,6 +132,8 @@ public final class UpdateChecker: @unchecked Sendable {
         if item.hints.electronBaseURL != nil || item.hints.githubRepo != nil,
            let r = settle(await attempt(.electron) { try await self.electron(item) }) { return await withPage(r, item) }
         if item.brew != nil, let r = settle(homebrewCask(item)) { return r }
+        if let repo = item.identifier.flatMap({ Self.knownApps[$0] }),
+           let r = settle(await attempt(.github) { try await self.github(item, repo: repo) }) { return r }
         if item.identifier?.lowercased().hasPrefix("org.python.") == true,
            let r = settle(await attempt(.pythonOrg) { try await self.pythonOrg(item) }) { return r }
         if let r = settle(await attempt(.caskCatalog) { try await self.catalog(item, token: nil) }) { return r }
@@ -164,6 +166,9 @@ public final class UpdateChecker: @unchecked Sendable {
             try await CaskCatalog.load(http: http, system: system, cacheFile: cacheFile)
         }
     }
+
+    /// アプリの中にもHomebrewの一覧にも更新元が書かれていないが、公式の配布元がGitHubだと分かっているもの
+    static let knownApps = ["com.microsoft.powershell": "PowerShell/PowerShell"]
 
     private func noSource(_ message: String) -> UpdateResult { UpdateResult(state: .noSource, message: message) }
 

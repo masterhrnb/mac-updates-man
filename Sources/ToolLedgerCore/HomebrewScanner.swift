@@ -28,7 +28,7 @@ struct HomebrewScanner: Sendable {
     func scan(brew: String, refresh: Bool) async throws -> Result {
         var env = ["HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1", "HOMEBREW_NO_ANALYTICS": "1",
                    "PATH": "\((brew as NSString).deletingLastPathComponent):/usr/bin:/bin:/usr/sbin:/sbin"]
-        if !refresh { env["HOMEBREW_NO_AUTO_UPDATE"] = "1" }
+        env["HOMEBREW_NO_AUTO_UPDATE"] = refresh ? "" : "1"
         let output = try await runner.run(brew, ["info", "--json=v2", "--installed"], environment: env, timeout: 300)
         guard output.status == 0 else {
             let last = output.errorText.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""

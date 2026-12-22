@@ -202,11 +202,13 @@ final class ScannerTests: TempCase {
 
         let spec = "g/lib/ruby/gems/3.3.0/specifications"
         try write("\(spec)/cocoapods-1.16.0.gemspec", "s.name = \"cocoapods\".freeze\n  s.version = \"1.16.0\"\n s.authors = [\"Eloy\".freeze]\n s.homepage = \"https://cocoapods.org\"\n s.add_runtime_dependency(%q<claide>.freeze, [\">= 1\"])\n")
-        try write("\(spec)/claide-1.1.0.gemspec", "s.name = \"claide\"\n s.version = \"1.1.0\"\n")
+        try write("\(spec)/claide-1.1.0.gemspec", "s.name = \"claide\"\n s.version = \"1.1.0\"\n  s.add_dependency(\"nap\".freeze, [\">= 0\"])\n")
+        try write("\(spec)/nap-1.0.0.gemspec", "s.name = \"nap\"\n s.version = \"1.0.0\"\n")
         let gems = GemScanner(home: root, patterns: ["~/g/lib/ruby/gems/*/specifications"]).scan()
-        XCTAssertEqual(gems.map(\.name), ["claide", "cocoapods"])
-        XCTAssertEqual(gems.map(\.isDependency), [true, false])
+        XCTAssertEqual(gems.map(\.name), ["claide", "cocoapods", "nap"])
+        XCTAssertEqual(gems.map(\.isDependency), [true, false, true])
         XCTAssertEqual(gems[1].publisher, "Eloy")
+        XCTAssertEqual(GemScanner.unescape("Dur\\xC3\\xA1n"), "Durán")
 
         try write(".bun/install/global/package.json", #"{"dependencies":{"cowsay":"^1"}}"#)
         try write(".bun/install/global/node_modules/cowsay/package.json", #"{"name":"cowsay","version":"1.5.0"}"#)
