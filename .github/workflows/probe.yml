@@ -1,0 +1,28 @@
+name: probe
+on: { push: { branches: [work] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release --product toolledger 2>&1 | tail -30
+      - run: npm install -g cowsay@1.5.0 >/dev/null; pipx install black==24.1.0 || true; git clone -q --depth 5 https://github.com/ace-step/ACE-Step-1.5 "$HOME/tools/ACE" && git -C "$HOME/tools/ACE" checkout -q HEAD~3
+      - run: |
+          export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"; mkdir -p "$TOOLLEDGER_HOME" out
+          echo "{\"toolFolders\":[{\"path\":\"$HOME/tools\",\"listsChildren\":true}]}" > "$TOOLLEDGER_HOME/settings.json"
+          .build/release/toolledger scan > out/scan.tsv
+          .build/release/toolledger check > out/check.tsv
+          cat out/check.tsv
+          for id in com.apple.dt.Xcode jp.naver.line.mac com.apple.iWork.Pages com.tinyspeck.slackmacgap; do for e in macSoftware desktopSoftware; do echo "$id $e"; curl -s "https://itunes.apple.com/lookup?bundleId=$id&country=jp&entity=$e" | python3 -c 'import json,sys; print([(r.get("kind"),r.get("version"),r.get("sellerName"),r.get("minimumOsVersion"),r.get("trackViewUrl")) for r in json.load(sys.stdin)["results"]])'; done; done
+      - run: |
+          ./scripts/build_app.sh
+          export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"
+          build/ToolLedger.app/Contents/MacOS/ToolLedger & sleep 100
+          screencapture -x out/screen.png || true
+          ls -la out; kill %1
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: probe, path: out, retention-days: 1 }
