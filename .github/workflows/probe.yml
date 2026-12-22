@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - run: |
-          t() { echo "=== $1"; }
+          set +e; t() { echo "=== $1"; }
           t itunes-batch; curl -s "https://itunes.apple.com/lookup?bundleId=jp.naver.line.mac,com.tinyspeck.slackmacgap,com.apple.dt.Xcode&country=jp&entity=macSoftware" | python3 -c 'import json,sys; print([(r.get("bundleId"),r.get("version")) for r in json.load(sys.stdin)["results"]])'
           t formula; curl -s --compressed -w '%{size_download}\n' -o f.json https://formulae.brew.sh/api/formula.json; curl -s --compressed -w '%{size_download}\n' -o c.json https://formulae.brew.sh/api/cask.json; ls -l f.json c.json
           python3 - <<'P'
@@ -31,8 +31,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - run: |
-          t() { echo "=== $1"; }
-          t pkgutil; for p in /usr/local/bin/aws /usr/local/aws-cli/aws /usr/local/share/dotnet/dotnet /usr/local/bin/azcopy /usr/local/microsoft/powershell/7/pwsh; do pkgutil --file-info "$p" | tr '\n' ' '; echo; done
-          t gems; gem env | head -30; ls ~/.cargo ~/.gem 2>/dev/null | head; cat ~/.cargo/.crates2.json 2>/dev/null | head -c 600; which -a go gem cargo; which go && go version -m $(which gh) | head -5
+          set +e; t() { echo "=== $1"; }
+          t gems; ls ~/.cargo ~/.gem 2>/dev/null | head; cat ~/.cargo/.crates2.json 2>/dev/null | head -c 600; which -a go gem cargo; which go && go version -m $(which gh) | head -5
           t softwareupdate; time softwareupdate -l 2>&1 | head -20
           t brew; brew --version; brew install --help | grep -A2 -iE 'adopt|force' | head -20
