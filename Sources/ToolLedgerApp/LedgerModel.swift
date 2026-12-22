@@ -165,6 +165,8 @@ final class LedgerModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
+    func openApp(_ row: LedgerRow) { NSWorkspace.shared.open(URL(fileURLWithPath: row.path)) }
+
     func reveal(_ row: LedgerRow) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: row.path)])
     }

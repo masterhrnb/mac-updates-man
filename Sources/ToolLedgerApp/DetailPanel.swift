@@ -28,10 +28,16 @@ struct DetailPanel: View {
                 if row.needsUpdate { Text("\(row.version) → \(row.latest)").font(.headline).monospacedDigit() }
             }
             HStack {
-                Button("更新ページを開く") { model.openPage(row) }
-                    .buttonStyle(.borderedProminent)
-                    .fixedSize()
-                    .disabled(row.pageURL == nil)
+                Group {
+                    if row.pageURL == nil, row.item.kind == .app {
+                        // 公式ページが分からないアプリは、アプリ自身の更新機能を使う
+                        Button("アプリを開く") { model.openApp(row) }.disabled(row.item.isMissing)
+                    } else {
+                        Button("更新ページを開く") { model.openPage(row) }.disabled(row.pageURL == nil)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
                 Menu("ほかの操作") { RowActions(row: row) }.fixedSize()
             }
             if let message = row.result?.message, !message.isEmpty { Text(message).foregroundStyle(.secondary) }

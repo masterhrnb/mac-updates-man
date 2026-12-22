@@ -176,6 +176,7 @@ struct RowActions: View {
 
     var body: some View {
         Button("更新ページを開く") { model.openPage(row) }.disabled(row.pageURL == nil)
+        if row.item.kind == .app { Button("アプリを開く") { model.openApp(row) }.disabled(row.item.isMissing) }
         Button("Finderで見る") { model.reveal(row) }.disabled(row.item.isMissing)
         Button("パスをコピー") { model.copy(row.path) }
         if let command = row.updateCommand { Button("更新コマンドをコピー") { model.copy(command) } }

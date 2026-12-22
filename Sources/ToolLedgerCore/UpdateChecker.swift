@@ -111,9 +111,9 @@ public final class UpdateChecker: @unchecked Sendable {
             return nil
         }
         if let feed = item.hints.sparkleFeed,
-           let r = settle(await attempt(.sparkle) { try await self.sparkle(item, feed: feed) }) { return r }
+           let r = settle(await attempt(.sparkle) { try await self.sparkle(item, feed: feed) }) { return await withPage(r, item) }
         if item.hints.electronBaseURL != nil || item.hints.githubRepo != nil,
-           let r = settle(await attempt(.electron) { try await self.electron(item) }) { return r }
+           let r = settle(await attempt(.electron) { try await self.electron(item) }) { return await withPage(r, item) }
         if item.brew != nil, let r = settle(homebrewCask(item)) { return r }
         if let r = settle(await attempt(.caskCatalog) { try await self.catalog(item, token: nil) }) { return r }
         if item.identifier?.hasPrefix("com.apple.") == true {
@@ -125,6 +125,20 @@ public final class UpdateChecker: @unchecked Sendable {
             if let r = settle(await attempt(.appStore) { try await self.appStore(item) }) { return r }
         }
         return failure ?? noSource("更新元が見つかりませんでした。「情報を直す」で指定できます")
+    }
+
+    /// 更新フィードに公式ページが書かれていなければ、Homebrewの公開一覧から補う
+    private func withPage(_ result: UpdateResult, _ item: ToolItem) async -> UpdateResult {
+        guard result.pageURL == nil, item.homepage == nil, let catalog = try? await loadCatalog() else { return result }
+        var r = result
+        r.pageURL = catalog.match(appFile: (item.path as NSString).lastPathComponent, bundleID: item.identifier)?.homepage
+        return r
+    }
+
+    private func loadCatalog() async throws -> CaskCatalog {
+        try await catalogs.get("") { [http, system, cacheFile] in
+            try await CaskCatalog.load(http: http, system: system, cacheFile: cacheFile)
+        }
     }
 
     private func noSource(_ message: String) -> UpdateResult { UpdateResult(state: .noSource, message: message) }
@@ -260,9 +274,7 @@ public final class UpdateChecker: @unchecked Sendable {
     }
 
     func catalog(_ item: ToolItem, token: String?) async throws -> UpdateResult {
-        let catalog = try await catalogs.get("") { [http, system, cacheFile] in
-            try await CaskCatalog.load(http: http, system: system, cacheFile: cacheFile)
-        }
+        let catalog = try await loadCatalog()
         let found = token.map { catalog.entry(token: $0) }
             ?? catalog.match(appFile: (item.path as NSString).lastPathComponent, bundleID: item.identifier)
         guard let entry = found else {

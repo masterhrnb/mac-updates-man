@@ -40,6 +40,15 @@ final class CheckerTests: XCTestCase {
         XCTAssertEqual(r.state, .current)
     }
 
+    func testPageComesFromCatalogWhenFeedHasNone() async {
+        let feed = Self.feed.replacingOccurrences(of: "<link>https://example.com/dl</link>", with: "")
+        let pages = [feedURL: FakeHTTP.ok(feed), "https://formulae.brew.sh/api/cask.json": FakeHTTP.ok(Self.casks)]
+        let r = await checker(pages).check(app("2.0", "200") { $0.sparkleFeed = self.feedURL }, custom: nil)
+        XCTAssertEqual(r.source, .sparkle)
+        XCTAssertEqual(r.latestVersion, "2.1")
+        XCTAssertEqual(r.pageURL, "https://foo.example")
+    }
+
     func testElectron() async {
         let url = "https://github.com/acme/foo/releases/latest/download/latest-mac.yml"
         let c = checker([url: FakeHTTP.ok("version: 1.5.0\nfiles:\n  - url: a.zip\n    size: 1\nreleaseDate: '2026-12-01T00:00:00.000Z'\n")])
