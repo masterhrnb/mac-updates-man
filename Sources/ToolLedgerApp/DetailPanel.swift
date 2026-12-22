@@ -28,20 +28,19 @@ struct DetailPanel: View {
                 if row.needsUpdate { Text("\(row.version) → \(row.latest)").font(.headline).monospacedDigit() }
             }
             HStack {
-                Group {
-                    if row.pageURL == nil, row.item.kind == .app {
-                        // 公式ページが分からないアプリは、アプリ自身の更新機能を使う
-                        Button("アプリを開く") { model.openApp(row) }.disabled(row.item.isMissing)
-                    } else {
-                        Button("更新ページを開く") { model.openPage(row) }.disabled(row.pageURL == nil)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .fixedSize()
+                let action = PrimaryAction(row: row, model: model)
+                Button(action.title) { action.run() }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize()
+                    .disabled(!action.isEnabled)
                 Menu("ほかの操作") { RowActions(row: row) }.fixedSize()
             }
             if let message = row.result?.message, !message.isEmpty { Text(message).foregroundStyle(.secondary) }
             if let note = row.item.note { Text(note).foregroundStyle(.secondary) }
+            if row.item.kind == .command, row.version == "不明" {
+                Button("版を聞く") { Task { await model.askVersions([row]) } }.disabled(model.busy != nil)
+            }
+            if let signature = model.signatures[row.id] { Label(signature, systemImage: "checkmark.seal") }
             Divider()
             facts(row)
             Button("情報を直す…") { editing = row }
@@ -52,7 +51,13 @@ struct DetailPanel: View {
             if !events.isEmpty {
                 section("このツールの変更の記録") {
                     ForEach(Array(events)) { event in
-                        Text("\(event.date.formatted(date: .numeric, time: .omitted))  \(event.summary)").monospacedDigit()
+                        HStack {
+                            Text("\(event.date.formatted(date: .numeric, time: .omitted))  \(event.summary)").monospacedDigit()
+                            if event.change == .updated, let old = event.from, old != row.item.version,
+                               UpdatePlanner.rollback(row.item, to: old) != nil {
+                                Button("\(old) に戻す…") { model.prepareRollback(row, to: old) }.disabled(model.busy != nil)
+                            }
+                        }
                     }
                 }
             }

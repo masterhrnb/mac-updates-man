@@ -1,37 +1,44 @@
 name: probe
 on: { push: { branches: [work] } }
 permissions: { contents: read }
+concurrency: { group: probe, cancel-in-progress: true }
 jobs:
-  web:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - run: |
-          set +e; t() { echo "=== $1"; }
-          t itunes-batch; curl -s "https://itunes.apple.com/lookup?bundleId=jp.naver.line.mac,com.tinyspeck.slackmacgap,com.apple.dt.Xcode&country=jp&entity=macSoftware" | python3 -c 'import json,sys; print([(r.get("bundleId"),r.get("version")) for r in json.load(sys.stdin)["results"]])'
-          t formula; curl -s --compressed -w '%{size_download}\n' -o f.json https://formulae.brew.sh/api/formula.json; curl -s --compressed -w '%{size_download}\n' -o c.json https://formulae.brew.sh/api/cask.json; ls -l f.json c.json
-          python3 - <<'P'
-          import json
-          f=json.load(open('f.json')); print(len(f), sum(1 for x in f if x.get('executables')))
-          for n in ['awscli','azcopy','cocoapods','dotnet','vcpkg','node','uv']:
-              x=[y for y in f if y['name']==n]
-              if x: print(n, x[0]['versions'], str(x[0].get('executables'))[:200])
-          c=json.load(open('c.json'))
-          for n in ['powershell','chromedriver','microsoft-word','google-chrome-for-testing','claude-code','ollama-app','docker-desktop']:
-              for y in c:
-                  if y['token']==n: print(n,y['version'],json.dumps(y['artifacts'])[:700])
-          P
-          t python.org; curl -s 'https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false&version=3' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(type(d),len(d)); print(d[-1])' | cut -c1-900
-          curl -s 'https://www.python.org/api/v2/downloads/release_file/?release=1' | cut -c1-300; echo
-          t gitrefs; curl -s -D- 'https://github.com/ace-step/ACE-Step-1.5.git/info/refs?service=git-upload-pack' | head -c 900; echo
-          curl -s 'https://gitlab.com/gitlab-org/cli.git/info/refs?service=git-upload-pack' | head -c 300; echo
-          t registries; curl -s https://rubygems.org/api/v1/versions/cocoapods/latest.json; echo; curl -s -A ToolLedger/1.0 https://crates.io/api/v1/crates/ripgrep | head -c 500; echo; curl -s https://proxy.golang.org/github.com/junegunn/fzf/@latest; echo
-  mac:
+  probe:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
+      - uses: actions/checkout@v4
       - run: |
-          set +e; t() { echo "=== $1"; }
-          t gems; ls ~/.cargo ~/.gem 2>/dev/null | head; cat ~/.cargo/.crates2.json 2>/dev/null | head -c 600; which -a go gem cargo; which go && go version -m $(which gh) | head -5
-          t softwareupdate; time softwareupdate -l 2>&1 | head -20
-          t brew; brew --version; brew install --help | grep -A2 -iE 'adopt|force' | head -20
+          set +e
+          swift build -c release --product toolledger 2>&1 | grep -E "error|warning: var|Compiling|complete" | tail -30
+          ./scripts/build_app.sh 2>&1 | tail -3
+      - run: |
+          set +e
+          (npm install -g cowsay@1.5.0; pipx install black==24.1.0; /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -m pip install six==1.15.0) >/dev/null 2>&1 &
+          (curl -sLo r.dmg https://github.com/rxhanson/Rectangle/releases/download/v0.80/Rectangle0.80.dmg && hdiutil attach -quiet -mountpoint /tmp/r r.dmg && cp -R /tmp/r/Rectangle.app /Applications/) &
+          (brew install cliclick hello go >/dev/null 2>&1; V=$(ls /opt/homebrew/Cellar/hello); mv /opt/homebrew/Cellar/hello/$V /opt/homebrew/Cellar/hello/2.10; brew unlink hello; brew link hello; brew install --cask visual-studio-code; rm -rf /opt/homebrew/Caskroom/visual-studio-code; GOBIN=$HOME/go/bin /opt/homebrew/bin/go install github.com/rakyll/hey@v0.1.3) >/dev/null 2>&1 &
+          (hdiutil create -quiet -size 60m -fs APFS -volname LedgerDisk disk.dmg; hdiutil attach -quiet disk.dmg; git clone -q --depth 5 https://github.com/ace-step/ACE-Step-1.5 /Volumes/LedgerDisk/ACE; git clone -q --depth 3 https://gitlab.com/gitlab-org/cli.git /Volumes/LedgerDisk/glab; df -h /Volumes/LedgerDisk; ls /Volumes/LedgerDisk) &
+          wait
+          git -C /Volumes/LedgerDisk/ACE reset -q --hard HEAD~2; git -C /Volumes/LedgerDisk/glab reset -q --hard HEAD~1; mkdir -p ~/.cargo; echo ok
+      - run: |
+          set +e
+          export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"; mkdir -p "$TOOLLEDGER_HOME"
+          echo '{"toolFolders":[{"path":"/Volumes/LedgerDisk","listsChildren":true}]}' > "$TOOLLEDGER_HOME/settings.json"
+          T=.build/release/toolledger
+          $T check | grep -vE 'certifi|最新.Homebrewのコマンド'
+          echo "=== updates"; $T update cowsay black six ACE glab hello hey --yes 2>&1 | grep -vE '^(==>|  |npm)' | tail -60
+          echo "=== reinstall"; $T update Rectangle "Visual Studio Code" --homebrew --yes 2>&1 | tail -14
+          echo "=== gui"
+          npm install -g cowsay@1.5.0 >/dev/null 2>&1
+          open --env TOOLLEDGER_HOME="$TOOLLEDGER_HOME" build/ToolLedger.app; sleep 28
+          shot() { screencapture -x "$1.png"; sips -s format jpeg -s formatOptions 50 --resampleWidth 1400 "$1.png" --out "$1.jpg" >/dev/null; echo "IMG $1 $(base64 -i "$1.jpg" | tr -d '\n')"; }
+          ui() { osascript -e "tell application \"System Events\" to tell process \"ToolLedger\" to $1"; }
+          shot a1
+          cliclick c:400,122; sleep 2; shot a2
+          ui 'click (first button of (every button of scroll area 1 of splitter group 1 of group 1 of splitter group 1 of group 1 of window 1))' >/dev/null 2>&1
+          cliclick c:830,177; sleep 3; shot a3
+          osascript -e 'tell application "System Events" to keystroke return'; sleep 1
+          cliclick c:745,560; sleep 25; shot a4
+          osascript -e 'tell application "System Events" to keystroke return'; sleep 2
+          cliclick c:100,482; sleep 2; shot a5
+          hdiutil detach -quiet /Volumes/LedgerDisk -force; $T scan | grep Ledger; echo "=== detached"

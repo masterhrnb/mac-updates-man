@@ -10,7 +10,7 @@ if ! xcrun --find swift >/dev/null 2>&1; then
   exit 1
 fi
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 APP="build/ToolLedger.app"
 
 echo "組み立てています(初回は数分かかります)…"

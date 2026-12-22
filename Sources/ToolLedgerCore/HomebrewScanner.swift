@@ -1,5 +1,10 @@
 import Foundation
 
+public enum HomebrewTool {
+    /// このMacで使っているHomebrew
+    public static var path: String? { HomebrewScanner.locate().first }
+}
+
 /// Homebrewに `brew info --json=v2 --installed` で聞く。
 struct HomebrewScanner: Sendable {
     let runner: CommandRunning

@@ -103,7 +103,8 @@ public enum UpdatePlanner {
     /// 自分の更新機能もHomebrewの記録もないアプリを、Homebrewの版に入れ替えるコマンド
     public static func reinstall(_ row: LedgerRow, brew: String?) -> UpdatePlan? {
         guard let brew, let token = row.result?.caskToken, row.item.kind == .app, row.item.brew == nil,
-              !row.item.hints.fromAppStore, row.state == .available, !row.item.isMissing else { return nil }
+              !row.item.hints.fromAppStore, row.state == .available, !row.item.isMissing,
+              row.item.path == "/Applications/" + (row.item.path as NSString).lastPathComponent else { return nil }
         return UpdatePlan(executable: brew, steps: [["install", "--cask", "--force", token]],
                           caution: "アプリ本体をHomebrewの「\(token)」に入れ替えます。設定やデータはそのまま残り、次からはここで更新できます。サイトで買った有料版は、入れ替えずに公式ページから更新してください")
     }

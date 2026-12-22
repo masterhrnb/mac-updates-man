@@ -70,6 +70,9 @@ final class LedgerTests: TempCase {
     }
 
     func testReinstallIsOnlyForUnmanagedApps() {
+        var item = item
+        XCTAssertNil(UpdatePlanner.reinstall(row(item) { $0.caskToken = "foo" }, brew: "/b/brew"), "別の場所にあると2つに増えてしまう")
+        item.path = "/Applications/Foo.app"
         XCTAssertEqual(UpdatePlanner.reinstall(row(item) { $0.caskToken = "foo" }, brew: "/b/brew")?.steps, [["install", "--cask", "--force", "foo"]])
         XCTAssertNil(UpdatePlanner.reinstall(row(item) { $0.caskToken = "foo" }, brew: nil))
         var store = item
