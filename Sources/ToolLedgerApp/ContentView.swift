@@ -11,7 +11,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if let warning = model.warning { WarningBar(text: warning) { model.warning = nil } }
                 if model.filter == .history {
-                    HistoryList(events: model.history)
+                    HistoryList(events: model.visibleHistory)
                 } else {
                     HSplitView {
                         LedgerTable().frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
@@ -95,7 +95,7 @@ private struct StatusBar: View {
                 ProgressView().controlSize(.small)
                 Text(busy)
             } else {
-                Text("\(model.visibleRows.count)件 / 更新あり \(model.rows(for: .updates).count)件")
+                Text("\(model.filter == .history ? model.visibleHistory.count : model.visibleRows.count)件 / 更新あり \(model.rows(for: .updates).count)件")
             }
             Spacer()
             if let date = model.snapshot.checkedAt {

@@ -198,6 +198,7 @@ public struct Updater: Sendable {
             .filter { seen.insert($0).inserted }.joined(separator: ":")
         env["HOMEBREW_NO_ENV_HINTS"] = "1"
         env["HOMEBREW_NO_COLOR"] = "1"
+        env["HOMEBREW_NO_UPDATE_REPORT_NEW"] = "1"
         // 古い一覧のまま更新して「変わらなかった」とならないように、Homebrewには一覧を取り直してもらう
         env["HOMEBREW_NO_AUTO_UPDATE"] = ""
         env["NO_COLOR"] = "1"

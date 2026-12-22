@@ -31,44 +31,47 @@ jobs:
           echo "=== gui"
           npm install -g cowsay@1.5.0 >/dev/null 2>&1
           open --env TOOLLEDGER_HOME="$TOOLLEDGER_HOME" build/ToolLedger.app; for i in $(seq 70); do grep -q checkedAt "$TOOLLEDGER_HOME/snapshot.json" 2>/dev/null && break; sleep 1; done; sleep 2; echo "waited $i"
-          shot() { screencapture -x "$1.png"; sips -s format jpeg -s formatOptions 50 --resampleWidth 1400 "$1.png" --out "$1.jpg" >/dev/null; echo "IMG $1 $(base64 -i "$1.jpg" | tr -d '\n')"; }
+          shot() { screencapture -x "$1.png"; sips -s format jpeg -s formatOptions 50 --resampleWidth 1200 "$1.png" --out "$1.jpg" >/dev/null; echo "IMG $1 $(base64 -i "$1.jpg" | tr -d '\n')"; }
           ui() { osascript -e "tell application \"System Events\" to tell process \"ToolLedger\" to $1"; }
+          press() { osascript - "$1" <<'S'
+          on run argv
+            tell application "System Events" to tell process "ToolLedger"
+              repeat with w in windows
+                repeat with e in (entire contents of w)
+                  try
+                    if role of e is "AXButton" then
+                      set t to ""
+                      try
+                        set t to t & (name of e)
+                      end try
+                      try
+                        set t to t & (title of e)
+                      end try
+                      try
+                        set t to t & (description of e)
+                      end try
+                      if t contains (item 1 of argv) then
+                        click e
+                        return "pressed " & t
+                      end if
+                    end if
+                  end try
+                end repeat
+              end repeat
+            end tell
+            return "not found"
+          end run
+          S
+          }
           osascript -e 'tell application "ToolLedger" to activate'; sleep 1
           cliclick c:830,52; sleep 1; osascript -e 'tell application "System Events" to keystroke "cowsay"'; sleep 2
-          cliclick c:400,122; sleep 2; shot a1
-          osascript -e 'tell application "System Events" to tell process "ToolLedger" to get entire contents of window 1' | tr ',' '\n' | grep button | head -30
-          B=$(osascript -e 'tell application "System Events" to tell process "ToolLedger"
-            repeat with e in (entire contents of window 1)
-              try
-                if role of e is "AXButton" and (name of e is "更新する…" or title of e is "更新する…") then
-                  click e
-                  return "clicked"
-                end if
-              end try
-            end repeat
-          end tell' 2>&1); echo "B=$B"; sleep 2; shot a2
-          B=$(osascript -e 'tell application "System Events" to tell process "ToolLedger"
-            repeat with e in (entire contents of sheet 1 of window 1)
-              try
-                if role of e is "AXButton" and name of e contains "件を更新する" then
-                  click e
-                  return "clicked"
-                end if
-              end try
-            end repeat
-          end tell' 2>&1); echo "B=$B"; sleep 20; shot a3
-          osascript -e 'tell application "System Events" to keystroke return'; sleep 2; shot a4
-          osascript -e 'tell application "System Events" to tell process "ToolLedger"
-            repeat with e in (entire contents of window 1)
-              try
-                if role of e is "AXButton" and name of e is "情報を直す…" then
-                  click e
-                  return "clicked"
-                end if
-              end try
-            end repeat
-          end tell'; sleep 2; shot a5
-          osascript -e 'tell application "System Events" to key code 53'; sleep 1
+          cliclick c:400,122; sleep 1; cliclick c:420,123; sleep 2; shot a1
+          press "更新する"; sleep 2; shot a2
+          press "件を更新する"; sleep 22; shot a3
+          press "閉じる"; sleep 2; shot a4
+          press "情報を直す"; sleep 2; shot a5
+          press "キャンセル"; sleep 1; press "1.5.0 に戻す"; sleep 2; shot a8
+          press "やめる"; sleep 1
           cliclick c:100,567; sleep 2; shot a6
-          osascript -e 'tell application "System Events" to keystroke "," using command down'; sleep 2; cliclick c:540,160; sleep 1; shot a7
+          osascript -e 'tell application "System Events" to keystroke "," using command down'; sleep 2; cliclick c:541,117; sleep 1; shot a7
           hdiutil detach -quiet /Volumes/LedgerDisk -force; $T scan | grep LedgerDisk; $T scan --json | grep -A3 isMissing.*true | head; echo "=== detached"

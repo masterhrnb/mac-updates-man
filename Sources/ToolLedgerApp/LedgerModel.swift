@@ -117,6 +117,11 @@ final class LedgerModel: ObservableObject {
         }
     }
 
+    var visibleHistory: [HistoryEvent] {
+        let words = search.lowercased().split(separator: " ")
+        return history.filter { event in words.allSatisfy { event.name.lowercased().contains($0) } }
+    }
+
     var selected: LedgerRow? { rows.first { $0.id == selection } }
 
     // MARK: 調べる
@@ -295,7 +300,7 @@ final class LedgerModel: ObservableObject {
         for i in jobs.indices where jobs[i].phase == .verifying {
             let now = snapshot.items.first { $0.id == jobs[i].id }
             if let now, now.versionKey != jobs[i].row.item.versionKey {
-                jobs[i].phase = .done(now.version ?? now.build ?? "新しい版")
+                jobs[i].phase = .done(now.version == jobs[i].row.item.version ? now.fullVersion : now.version ?? now.fullVersion)
             } else {
                 jobs[i].phase = .unchanged
             }

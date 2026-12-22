@@ -61,7 +61,8 @@ if command == "update" {
     }
     let after = await InventoryScanner().scan(settings: settings, previous: report.items)
     for (row, _) in targets {
-        print("結果: \(row.name)  \(row.version) → \(after.items.first { $0.id == row.id }?.version ?? "不明")")
+        let now = after.items.first { $0.id == row.id }
+        print("結果: \(row.name)  \(row.item.fullVersion) → \(now?.fullVersion ?? "見つかりません")")
     }
     exit(failed ? 1 : 0)
 }

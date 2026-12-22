@@ -141,6 +141,13 @@ public struct ToolItem: Codable, Hashable, Identifiable, Sendable {
         self.pythonVersion = pythonVersion
     }
 
+    /// 版の番号が同じままでも中身が変わるもの(gitのフォルダなど)まで見分けられる書き方
+    public var fullVersion: String {
+        guard let version else { return build ?? "不明" }
+        guard let build, build != version else { return version }
+        return "\(version) (\(build))"
+    }
+
     /// 前回の確認から中身が変わったかを見るための印
     public var versionKey: String { "\(version ?? "")|\(build ?? "")|\(hints.gitCommit ?? "")" }
 }
