@@ -4,14 +4,18 @@ import Foundation
 enum ToolFinder {
     static func find(_ name: String, home: String, extra: [String] = []) -> String? {
         let dirs = extra + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.cargo/bin",
-                            "\(home)/Library/pnpm", "\(home)/.bun/bin", "\(home)/.volta/bin", "/usr/local/go/bin"]
+                            "\(home)/Library/pnpm", "\(home)/Library/pnpm/bin", "\(home)/.bun/bin", "\(home)/.volta/bin",
+                            "/usr/local/go/bin", "/opt/homebrew/opt/rustup/bin", "/usr/local/opt/rustup/bin"]
+            + Glob.expand("~/.nvm/versions/node/*/bin", home: home).reversed()
+            + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
         return dirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 }
 
 /// pnpm・Yarn・Bunで全体に入れたもの。自分で入れたものだけが、隣の package.json に書かれている。
 struct NodeManagerScanner: Sendable {
-    static let places = [("pnpm", "~/Library/pnpm/global/*"), ("pnpm", "~/.local/share/pnpm/global/*"),
+    static let places = [("pnpm", "~/Library/pnpm/global/*"), ("pnpm", "~/Library/pnpm/global/*/*"),
+                         ("pnpm", "~/.local/share/pnpm/global/*"),
                          ("yarn", "~/.config/yarn/global"), ("bun", "~/.bun/install/global")]
     let home: String
 

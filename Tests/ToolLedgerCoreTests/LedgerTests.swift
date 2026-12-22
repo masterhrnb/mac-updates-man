@@ -69,6 +69,16 @@ final class LedgerTests: TempCase {
         XCTAssertEqual(UpdatePlanner.plan(row(pip))?.steps, [["-m", "pip", "install", "--break-system-packages", "--upgrade", "x"]])
     }
 
+    func testPinnedUvTool() throws {
+        var item = ToolItem(id: "u", kind: .python, name: "ruff", identifier: "ruff", path: root + "/uv/ruff", version: "0.1.0")
+        item.installedBy = "uv"
+        item.toolPath = "/opt/homebrew/bin/uv"
+        try write("uv/ruff/uv-receipt.toml", "[tool]\nrequirements = [{ name = \"ruff\" }]\n")
+        XCTAssertEqual(UpdatePlanner.plan(row(item))?.steps, [["tool", "upgrade", "ruff"]])
+        try write("uv/ruff/uv-receipt.toml", "[tool]\nrequirements = [{ name = \"ruff\", specifier = \"==0.1.0\" }]\n")
+        XCTAssertEqual(UpdatePlanner.plan(row(item))?.steps, [["tool", "install", "ruff@latest"]])
+    }
+
     func testReinstallIsOnlyForUnmanagedApps() {
         var item = item
         XCTAssertNil(UpdatePlanner.reinstall(row(item) { $0.caskToken = "foo" }, brew: "/b/brew"), "別の場所にあると2つに増えてしまう")

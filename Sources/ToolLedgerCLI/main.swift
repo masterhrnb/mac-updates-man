@@ -45,6 +45,10 @@ if command == "update" {
     let targets = rows.filter { names.contains($0.name.lowercased()) }.compactMap { row -> (LedgerRow, UpdatePlan)? in
         (arguments.contains("--homebrew") ? UpdatePlanner.reinstall(row, brew: brew) : UpdatePlanner.plan(row)).map { (row, $0) }
     }
+    let planned = Set(targets.map { $0.0.id })
+    for row in rows where names.contains(row.name.lowercased()) && !planned.contains(row.id) {
+        printError("\(row.name)  \(row.version)  \(row.stateLabel): ここからは更新できません (\(row.path))")
+    }
     guard !targets.isEmpty else {
         printError("ここから更新できるものがありませんでした")
         exit(1)

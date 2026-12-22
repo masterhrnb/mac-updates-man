@@ -218,6 +218,14 @@ final class ScannerTests: TempCase {
         XCTAssertEqual(bun[0].installedBy, "bun")
     }
 
+    func testPnpmGlobalLayout() throws {
+        try write("Library/pnpm/global/v11/abc/package.json", #"{"dependencies":{"cowsay":"1.5.0"}}"#)
+        try write("Library/pnpm/global/v11/abc/node_modules/cowsay/package.json", #"{"name":"cowsay","version":"1.5.0"}"#)
+        let found = NodeManagerScanner(home: root).scan()
+        XCTAssertEqual(found.map(\.name), ["cowsay"])
+        XCTAssertEqual(found.first?.installedBy, "pnpm")
+    }
+
     func testReceiptAndGo() {
         let receipt = PackageReceipt.parse("volume: /\npath: /usr/local/x\n\npkgid: com.example.x\npkg-version: 7.6.11\ninstall-time: 1\n")
         XCTAssertEqual(receipt, PackageReceipt(id: "com.example.x", version: "7.6.11"))

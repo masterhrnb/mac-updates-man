@@ -3,50 +3,6 @@ on: { push: { branches: [work] } }
 permissions: { contents: read }
 concurrency: { group: probe, cancel-in-progress: true }
 jobs:
-  probe:
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          set +e
-          swift build -c release --product toolledger 2>&1 | grep -E "error|warning: var|Compiling|complete" | tail -30
-          ./scripts/build_app.sh 2>&1 | tail -3
-      - run: |
-          set +e
-          (npm install -g cowsay@1.5.0; pipx install black==24.1.0; /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -m pip install six==1.15.0) >/dev/null 2>&1 &
-          (curl -sLo r.dmg https://github.com/rxhanson/Rectangle/releases/download/v0.80/Rectangle0.80.dmg && hdiutil attach -quiet -mountpoint /tmp/r r.dmg && cp -R /tmp/r/Rectangle.app /Applications/) &
-          (brew install cliclick hello go >/dev/null 2>&1; V=$(ls /opt/homebrew/Cellar/hello); mv /opt/homebrew/Cellar/hello/$V /opt/homebrew/Cellar/hello/2.10; brew unlink hello; brew link hello; brew install --cask visual-studio-code; rm -rf /opt/homebrew/Caskroom/visual-studio-code; GOBIN=$HOME/go/bin /opt/homebrew/bin/go install github.com/rakyll/hey@v0.1.3) >/dev/null 2>&1 &
-          (hdiutil create -quiet -size 900m -fs APFS -volname LedgerDisk disk.dmg; hdiutil attach -quiet disk.dmg; git clone -q --depth 5 https://github.com/ace-step/ACE-Step-1.5 /Volumes/LedgerDisk/ACE; git clone -q --depth 3 https://gitlab.com/gitlab-org/cli.git /Volumes/LedgerDisk/glab; df -h /Volumes/LedgerDisk; ls /Volumes/LedgerDisk) &
-          wait
-          git -C /Volumes/LedgerDisk/ACE reset -q --hard HEAD~2; git -C /Volumes/LedgerDisk/glab reset -q --hard HEAD~1; mkdir -p ~/.cargo; echo ok
-      - run: |
-          set +e
-          export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"; mkdir -p "$TOOLLEDGER_HOME"
-          echo '{"toolFolders":[{"path":"/Volumes/LedgerDisk","listsChildren":true}]}' > "$TOOLLEDGER_HOME/settings.json"
-          T=.build/release/toolledger
-          $T check | grep -vE '^(最新|macOSが古い)'
-          echo "=== updates"; $T update cowsay black six ACE glab hello hey --yes 2>&1 | grep -vE '^(==>|  |npm)' | tail -60
-          echo "=== reinstall"; $T update Rectangle "Visual Studio Code" --homebrew --yes 2>&1 | tail -14
-          echo "=== gui"
-          npm install -g cowsay@1.5.0 >/dev/null 2>&1
-          open --env TOOLLEDGER_HOME="$TOOLLEDGER_HOME" build/ToolLedger.app; for i in $(seq 70); do grep -q checkedAt "$TOOLLEDGER_HOME/snapshot.json" 2>/dev/null && break; sleep 1; done; sleep 2; echo "waited $i"
-          shot() { screencapture -x "$1.png"; sips -s format jpeg -s formatOptions 50 --resampleWidth 1200 "$1.png" --out "$1.jpg" >/dev/null; echo "IMG $1 $(base64 -i "$1.jpg" | tr -d '\n')"; }
-          ui() { osascript -e "tell application \"System Events\" to tell process \"ToolLedger\" to $1"; }
-          swiftc -o ax scripts/axprobe.swift 2>&1 | grep error; press() { ./ax "$1"; }
-          osascript -e 'tell application "ToolLedger" to activate'; sleep 1
-          shot a0; press "ここから更新"; sleep 2; shot c1; osascript -e 'tell application "System Events" to key code 53'; sleep 2
-          cliclick c:830,52; sleep 1; osascript -e 'tell application "System Events" to keystroke "cowsay"'; sleep 2
-          cliclick c:400,122; sleep 1; cliclick c:420,123; sleep 2; shot a1
-          press "更新する"; sleep 2; shot a2
-          press "件を更新する"; sleep 22; shot a3
-          press "閉じる"; sleep 2; shot a4
-          press "情報を直す"; sleep 2; shot a5
-          osascript -e 'tell application "System Events" to keystroke "mycow"'; sleep 1; press "保存"; sleep 2; press scroll; sleep 1; shot a9; press "に戻す"; sleep 2; shot a8
-          press "件を更新する"; sleep 20; shot b1; press "閉じる"; sleep 1
-          cliclick c:100,567; sleep 2; shot a6
-          osascript -e 'tell application "System Events" to keystroke "," using command down'; sleep 2; cliclick c:541,117; sleep 1; shot a7
-          hdiutil detach -quiet /Volumes/LedgerDisk -force; $T scan | grep LedgerDisk; $T scan --json | grep -A3 isMissing.*true | head; echo "=== detached"
   more:
     runs-on: macos-26
     timeout-minutes: 20

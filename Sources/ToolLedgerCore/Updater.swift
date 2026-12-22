@@ -46,7 +46,12 @@ public enum UpdatePlanner {
             guard let name = item.identifier, let tool = item.toolPath else { return nil }
             switch item.installedBy {
             case "pipx": return UpdatePlan(executable: tool, steps: [["upgrade", name]])
-            case "uv": return UpdatePlan(executable: tool, steps: [["tool", "upgrade", name]])
+            case "uv":
+                // 版を指定して入れたもの(前の版に戻したものも)は、upgradeでは上がらない
+                let receipt = (try? String(contentsOfFile: item.path + "/uv-receipt.toml", encoding: .utf8)) ?? ""
+                let pinned = receipt.range(of: #"name\s*=\s*"\#(NSRegularExpression.escapedPattern(for: name))"[^}]*specifier\s*=\s*"=="#,
+                                           options: [.regularExpression, .caseInsensitive]) != nil
+                return UpdatePlan(executable: tool, steps: [pinned ? ["tool", "install", name + "@latest"] : ["tool", "upgrade", name]])
             default:
                 // 新しい版が今のPythonに対応していないときも、pipが対応している版を選ぶ
                 return UpdatePlan(executable: tool, steps: [pip(item) + ["--upgrade", name]],
