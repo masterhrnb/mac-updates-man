@@ -9,7 +9,7 @@ struct SettingsView: View {
             places.tabItem { Label("場所", systemImage: "folder") }
             checking.tabItem { Label("確認", systemImage: "arrow.down.circle") }
         }
-        .frame(width: 560, height: 420)
+        .frame(width: 560, height: 520)
     }
 
     private var places: some View {
@@ -52,14 +52,22 @@ struct SettingsView: View {
 
     private var checking: some View {
         Form {
-            Toggle("開いたとき、前回から1日以上たっていれば調べる", isOn: $model.settings.checkOnLaunch)
+            Toggle("1日1回、自動で調べる(開いている間)", isOn: $model.settings.checkOnLaunch)
+            Toggle("新しい版が見つかったら通知する", isOn: Binding(get: { model.settings.notify }, set: { model.setNotify($0) }))
+            Toggle("メニューバーに件数を出す", isOn: $model.settings.showMenuBar)
+            Toggle("ログインしたときに開く", isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
             Toggle("ほかのものと一緒に入った部品も載せる", isOn: $model.settings.showDependencies)
             Picker("App Storeの国", selection: $model.settings.country) {
                 Text("日本").tag("jp")
                 Text("アメリカ").tag("us")
             }
+            Section("版が分からないコマンド") {
+                Button("\(model.unknownCommands.count)件にまとめて版を聞く") { Task { await model.askVersions(model.unknownCommands) } }
+                    .disabled(model.unknownCommands.isEmpty || model.busy != nil)
+                Text("コマンドに --version を付けて1回ずつ動かします。").foregroundStyle(.secondary)
+            }
             Section {
-                Text("新しい版を調べるときだけ、各アプリの更新元・App Store・Homebrew・GitHub・npm・PyPIに問い合わせます。送るのは、調べたいアプリやパッケージの名前だけです。")
+                Text("新しい版を調べるときだけ、各アプリの更新元・App Store・Homebrew・GitHub・npm・PyPIなどに問い合わせます。送るのは、調べたいアプリやパッケージの名前だけです。")
                     .foregroundStyle(.secondary)
             }
         }

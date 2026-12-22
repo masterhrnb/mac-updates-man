@@ -11,7 +11,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if let warning = model.warning { WarningBar(text: warning) { model.warning = nil } }
                 if model.filter == .history {
-                    HistoryList(events: model.history)
+                    HistoryList(events: model.visibleHistory)
                 } else {
                     HSplitView {
                         LedgerTable().frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
@@ -25,6 +25,7 @@ struct ContentView: View {
             }
             .navigationTitle(model.filter.title)
         }
+        .sheet(isPresented: $model.showsUpdates) { UpdateSheet() }
         .searchable(text: $model.search, prompt: "名前・発行元・パスで探す")
         .toolbar {
             ToolbarItemGroup {
@@ -38,6 +39,11 @@ struct ContentView: View {
                 }
                 .disabled(model.busy != nil)
                 .help("入っているものを読み直し、新しい版があるかを調べます")
+                Button { model.prepareUpdates(model.rows(for: .updates)) } label: {
+                    Label("まとめて更新…", systemImage: "square.and.arrow.down.on.square")
+                }
+                .disabled(model.busy != nil || !model.rows(for: .updates).contains { UpdatePlanner.plan($0) != nil })
+                .help("ここから更新できるものを一覧にして、確認してから更新します")
             }
         }
     }
@@ -89,7 +95,7 @@ private struct StatusBar: View {
                 ProgressView().controlSize(.small)
                 Text(busy)
             } else {
-                Text("\(model.visibleRows.count)件 / 更新あり \(model.rows(for: .updates).count)件")
+                Text("\(model.filter == .history ? model.visibleHistory.count : model.visibleRows.count)件 / 更新あり \(model.rows(for: .updates).count)件")
             }
             Spacer()
             if let date = model.snapshot.checkedAt {
@@ -151,7 +157,7 @@ private struct LedgerTable: View {
         .contextMenu(forSelectionType: LedgerRow.ID.self) { ids in
             if let row = rows.first(where: { ids.contains($0.id) }) { RowActions(row: row) }
         } primaryAction: { ids in
-            if let row = rows.first(where: { ids.contains($0.id) }) { model.openPage(row) }
+            if let row = rows.first(where: { ids.contains($0.id) }) { PrimaryAction(row: row, model: model).run() }
         }
         .overlay {
             if rows.isEmpty, model.busy == nil {
@@ -169,17 +175,63 @@ private struct LedgerTable: View {
     }
 }
 
+/// その行で一番に使う操作。更新のしかたに合わせて変わる。
+@MainActor
+struct PrimaryAction {
+    let row: LedgerRow
+    let model: LedgerModel
+
+    private enum Kind { case update, system, store, app, page, none }
+    private var kind: Kind {
+        if UpdatePlanner.plan(row) != nil { return .update }
+        if row.item.kind == .system { return .system }
+        if row.result?.source == .appStore, row.pageURL != nil { return .store }
+        if row.state == .available, row.result?.source == .system { return .system }
+        if row.item.kind == .app, !row.item.isMissing,
+           row.pageURL == nil || (row.state == .available && [.sparkle, .electron].contains(row.result?.source)) { return .app }
+        return row.pageURL == nil ? .none : .page
+    }
+
+    var title: String {
+        switch kind {
+        case .update: return "更新する…"
+        case .system: return "ソフトウェアアップデートを開く"
+        case .store: return "App Storeで開く"
+        case .app: return row.state == .available ? "アプリを開いて更新" : "アプリを開く"
+        case .page, .none: return "更新ページを開く"
+        }
+    }
+    var isEnabled: Bool { kind != .none && !(kind == .update && model.busy != nil) }
+
+    func run() {
+        switch kind {
+        case .update: model.prepareUpdates([row])
+        case .system: model.openSoftwareUpdate()
+        case .store: model.openStore(row)
+        case .app: model.openApp(row)
+        case .page: model.openPage(row)
+        case .none: break
+        }
+    }
+}
+
 /// 右クリックと詳細で同じ操作を出す
 struct RowActions: View {
     @EnvironmentObject private var model: LedgerModel
     let row: LedgerRow
 
     var body: some View {
+        if UpdatePlanner.plan(row) != nil { Button("更新する…") { model.prepareUpdates([row]) }.disabled(model.busy != nil) }
+        if model.canReinstall(row) { Button("Homebrewで入れ直す…") { model.prepareReinstall(row) }.disabled(model.busy != nil) }
         Button("更新ページを開く") { model.openPage(row) }.disabled(row.pageURL == nil)
         if row.item.kind == .app { Button("アプリを開く") { model.openApp(row) }.disabled(row.item.isMissing) }
         Button("Finderで見る") { model.reveal(row) }.disabled(row.item.isMissing)
         Button("パスをコピー") { model.copy(row.path) }
         if let command = row.updateCommand { Button("更新コマンドをコピー") { model.copy(command) } }
+        if row.item.kind == .command { Button("版を聞く(--version)") { Task { await model.askVersions([row]) } }.disabled(model.busy != nil) }
+        if row.item.kind == .app || row.item.kind == .command {
+            Button("署名を検査する") { Task { await model.checkSignature(row) } }.disabled(row.item.isMissing)
+        }
         Divider()
         if row.state == .available { Button(row.isSkipped ? "この版を飛ばすのをやめる" : "この版は飛ばす") { model.toggleSkip(row) } }
         Button(row.isIgnored ? "無視するのをやめる" : "今後は無視する") { model.toggleIgnore(row) }

@@ -1,5 +1,10 @@
 import Foundation
 
+public enum HomebrewTool {
+    /// このMacで使っているHomebrew
+    public static var path: String? { HomebrewScanner.locate().first }
+}
+
 /// Homebrewに `brew info --json=v2 --installed` で聞く。
 struct HomebrewScanner: Sendable {
     let runner: CommandRunning
@@ -23,14 +28,17 @@ struct HomebrewScanner: Sendable {
     func scan(brew: String, refresh: Bool) async throws -> Result {
         var env = ["HOMEBREW_NO_ENV_HINTS": "1", "HOMEBREW_NO_COLOR": "1", "HOMEBREW_NO_ANALYTICS": "1",
                    "PATH": "\((brew as NSString).deletingLastPathComponent):/usr/bin:/bin:/usr/sbin:/sbin"]
-        if !refresh { env["HOMEBREW_NO_AUTO_UPDATE"] = "1" }
+        env["HOMEBREW_NO_AUTO_UPDATE"] = refresh ? "" : "1"
         let output = try await runner.run(brew, ["info", "--json=v2", "--installed"], environment: env, timeout: 300)
         guard output.status == 0 else {
             let last = output.errorText.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
             throw CommandError(message: "Homebrewの一覧を読めませんでした。\(last)")
         }
         let prefix = ((brew as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
-        return try Self.parse(output.stdout, prefix: prefix)
+        var result = try Self.parse(output.stdout, prefix: prefix)
+        for i in result.formulae.indices { result.formulae[i].toolPath = brew }
+        for i in result.casks.indices { result.casks[i].item.toolPath = brew }
+        return result
     }
 
     static func parse(_ data: Data, prefix: String) throws -> Result {

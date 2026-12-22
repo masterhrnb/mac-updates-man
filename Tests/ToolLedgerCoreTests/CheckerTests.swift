@@ -2,8 +2,9 @@ import XCTest
 @testable import ToolLedgerCore
 
 final class CheckerTests: XCTestCase {
-    private func checker(_ pages: [String: HTTPResponse], _ system: SystemInfo = mac) -> UpdateChecker {
-        UpdateChecker(http: FakeHTTP(pages: pages), system: system)
+    private func checker(_ pages: [String: HTTPResponse], _ system: SystemInfo = mac,
+                         outputs: [String: CommandOutput] = [:]) -> UpdateChecker {
+        UpdateChecker(http: FakeHTTP(pages: pages), system: system, runner: FakeRunner(outputs: outputs))
     }
     private func app(_ version: String, _ build: String, _ set: (inout SourceHints) -> Void = { _ in }) -> ToolItem {
         var hints = SourceHints()
@@ -61,7 +62,8 @@ final class CheckerTests: XCTestCase {
     func testAppStore() async {
         let url = "https://itunes.apple.com/lookup?bundleId=com.example.foo&country=jp&entity=macSoftware"
         func page(_ kind: String, _ min: String) -> [String: HTTPResponse] {
-            [url: FakeHTTP.ok(#"{"resultCount":1,"results":[{"kind":"\#(kind)","version":"3.1","sellerName":"Example KK","minimumOsVersion":"\#(min)","trackViewUrl":"https://apps.apple.com/jp/app/foo/id1?mt=12&uo=4"}]}"#)]
+            [url.replacingOccurrences(of: "country=jp", with: "country=us"): FakeHTTP.ok(#"{"results":[]}"#),
+             url: FakeHTTP.ok(#"{"resultCount":1,"results":[{"kind":"\#(kind)","version":"3.1","sellerName":"Example KK","minimumOsVersion":"\#(min)","trackViewUrl":"https://apps.apple.com/jp/app/foo/id1?mt=12&uo=4"}]}"#)]
         }
         let item = app("3.0", "30") { $0.fromAppStore = true }
         var r = await checker(page("mac-software", "13.0")).check(item, custom: nil)
@@ -84,7 +86,9 @@ final class CheckerTests: XCTestCase {
     func testCatalog() async {
         let pages = ["https://formulae.brew.sh/api/cask.json": FakeHTTP.ok(Self.casks),
                      "https://itunes.apple.com/lookup?bundleId=com.apple.Safari&country=jp&entity=macSoftware":
-                        FakeHTTP.ok(#"{"resultCount":0,"results":[]}"#)]
+                        FakeHTTP.ok(#"{"results":[]}"#),
+                     "https://itunes.apple.com/lookup?bundleId=com.apple.Safari&country=us&entity=macSoftware":
+                        FakeHTTP.ok(#"{"results":[]}"#)]
         var r = await checker(pages).check(app("4.0", "1"), custom: nil)
         XCTAssertEqual(r.state, .available)
         XCTAssertEqual(r.latestVersion, "5.0", "同じ名前の別アプリやベータ版と取り違えない")
@@ -146,22 +150,119 @@ final class CheckerTests: XCTestCase {
         }
     }
 
-    func testGitHubFolder() async {
+    /// gitの取得元が返す形(長さ付きの行)を作る
+    static func refs(_ list: [(String, String)]) -> HTTPResponse {
+        func line(_ s: String) -> String { String(format: "%04x", s.utf8.count + 4) + s }
+        var text = line("# service=git-upload-pack\n") + "0000"
+        for (i, (sha, name)) in list.enumerated() { text += line("\(sha) \(name)" + (i == 0 ? "\0multi_ack symref=HEAD:refs/heads/main" : "") + "\n") }
+        return HTTPResponse(status: 200, body: Data((text + "0000").utf8))
+    }
+
+    func testGitFolder() async {
+        let old = String(repeating: "a", count: 40), new = String(repeating: "b", count: 40)
         var item = ToolItem(id: "f", kind: .folder, name: "Song", path: "/x", version: "1.5.0")
         item.hints.githubRepo = "acme/song"
-        item.hints.gitCommit = "abc"
-        let release = "https://api.github.com/repos/acme/song/releases/latest"
-        let compare = "https://api.github.com/repos/acme/song/compare/abc...HEAD"
-        let json = FakeHTTP.ok(#"{"tag_name":"v1.6.0","body":"notes","html_url":"https://github.com/acme/song/releases/tag/v1.6.0"}"#)
-        var r = await checker([compare: FakeHTTP.ok(#"{"ahead_by":12}"#)]).check(item, custom: nil)
+        item.hints.gitRemote = "https://github.com/acme/song.git"
+        item.hints.gitCommit = old
+        item.hints.gitBranch = "main"
+        let refs = "https://github.com/acme/song.git/info/refs?service=git-upload-pack"
+        let compare = "https://api.github.com/repos/acme/song/compare/\(old)...\(new)"
+        let moved = Self.refs([(new, "HEAD"), (new, "refs/heads/main")])
+        var r = await checker([refs: moved, compare: FakeHTTP.ok(#"{"ahead_by":12}"#)]).check(item, custom: nil)
         XCTAssertEqual(r.state, .available)
         XCTAssertEqual(r.latestVersion, "+12件の変更")
-        r = await checker([compare: FakeHTTP.ok(#"{"ahead_by":0}"#)]).check(item, custom: nil)
+        r = await checker([refs: moved, compare: HTTPResponse(status: 403, body: Data())]).check(item, custom: nil)
+        XCTAssertEqual(r.state, .available, "回数制限でも、新しい変更があることは分かる")
+        r = await checker([refs: moved, compare: FakeHTTP.ok(#"{"ahead_by":0}"#)]).check(item, custom: nil)
+        XCTAssertEqual(r.state, .current, "手元のほうが進んでいるだけなら更新なし")
+        r = await checker([refs: Self.refs([(old, "HEAD")])]).check(item, custom: nil)
         XCTAssertEqual(r.state, .current)
-        // タグで固定しているときは、公開版どうしを比べる
-        item.hints.gitTag = "v1.6.0"
-        r = await checker([release: json]).check(item, custom: nil)
+
+        // GitHub以外で、タグで版を固定しているとき
+        item.hints.githubRepo = nil
+        item.hints.gitRemote = "https://gitlab.com/acme/song.git"
+        item.hints.gitTag = "v1.5.0"
+        r = await checker(["https://gitlab.com/acme/song.git/info/refs?service=git-upload-pack":
+            Self.refs([(new, "HEAD"), (old, "refs/tags/v1.5.0"), (new, "refs/tags/v1.10.0"), (new, "refs/tags/v2.0.0-beta.1")])]).check(item, custom: nil)
+        XCTAssertEqual(r.state, .available)
+        XCTAssertEqual(r.latestVersion, "1.10.0")
+        XCTAssertEqual(r.latestTag, "v1.10.0")
+    }
+
+    func testCommandsUsePublicList() async {
+        let formulas = """
+        [{"name":"awscli","versions":{"stable":"2.44.6"},"homepage":"https://aws.example","executables":["aws","aws_completer"]},
+         {"name":"foo","versions":{"stable":"3"},"executables":["foo","x"]},{"name":"foo@2","versions":{"stable":"2"},"executables":["foo"]},
+         {"name":"y1","versions":{"stable":"1"},"executables":["same"]},{"name":"y2","versions":{"stable":"1"},"executables":["same"]}]
+        """
+        let c = checker(["https://formulae.brew.sh/api/formula.json": FakeHTTP.ok(formulas), "https://formulae.brew.sh/api/cask.json": FakeHTTP.ok(Self.casks)])
+        func item(_ name: String, _ version: String?) -> ToolItem {
+            ToolItem(id: name, kind: .command, name: name, path: "/none/\(name)", version: version, installedBy: "インストーラ")
+        }
+        var r = await c.check(item("aws", "2.40.0"), custom: nil)
+        XCTAssertEqual(r.state, .available)
+        XCTAssertEqual(r.latestVersion, "2.44.6")
+        r = await c.check(item("aws", nil), custom: nil)
+        XCTAssertEqual(r.state, .incomparable)
+        XCTAssertTrue(r.message?.contains("版を聞く") == true)
+        r = await c.check(item("foo", "3"), custom: nil)
         XCTAssertEqual(r.state, .current)
+        r = await c.check(item("same", "1"), custom: nil)
+        XCTAssertEqual(r.state, .noSource, "候補が2つあれば決めつけない")
+        r = await c.check(ToolItem(id: "s", kind: .command, name: "aws", path: "/none/aws"), custom: nil)
+        XCTAssertEqual(r.state, .noSource, "自分で書いたスクリプトとは比べない")
+    }
+
+    func testSoftwareUpdate() async {
+        let text = """
+        Software Update found the following new or updated software:
+        * Label: macOS 27.3.1-26C91
+        \tTitle: macOS 27.3.1, Version: 27.3.1, Size: 12820937KiB, Recommended: YES, Action: restart,
+        * Label: macOS Sequoia 15.8.5-24H350
+        \tTitle: macOS Sequoia 15.8.5, Version: 15.8.5, Size: 2227950KiB, Recommended: YES, Action: restart,
+        """
+        let c = checker([:], outputs: ["softwareupdate": CommandOutput(status: 0, stdout: Data(text.utf8), stderr: Data())])
+        let r = await c.check(ToolItem(id: "m", kind: .system, name: "macOS", path: "/System", version: "15.7"), custom: nil)
+        XCTAssertEqual(r.latestVersion, "15.8.5", "同じ世代の更新を先に出す")
+        XCTAssertTrue(r.message?.contains("macOS 27.3.1") == true)
+        let same = await c.check(ToolItem(id: "m", kind: .system, name: "macOS", path: "/System", version: "27.3.1"), custom: nil)
+        XCTAssertEqual(same.state, .current)
+    }
+
+    func testOtherRegistries() async {
+        let c = checker([
+            "https://crates.io/api/v1/crates/ripgrep": FakeHTTP.ok(#"{"crate":{"max_version":"16.0.0-rc1","max_stable_version":"15.1.0"}}"#),
+            "https://rubygems.org/api/v1/versions/cocoapods/latest.json": FakeHTTP.ok(#"{"version":"1.17.0"}"#),
+            "https://proxy.golang.org/github.com/!acme/tool/@latest": FakeHTTP.ok(#"{"Version":"v0.76.0"}"#),
+            "https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false&version=3": FakeHTTP.ok(
+                #"[{"name":"Python 3.12.11","resource_uri":"https://x/release/11/"},{"name":"Python 3.12.10","resource_uri":"https://x/release/10/"},{"name":"Python 3.13.1","resource_uri":"https://x/release/99/"}]"#),
+            "https://www.python.org/api/v2/downloads/release_file/?release=11": FakeHTTP.ok(#"[{"url":"https://x/Python-3.12.11.tgz"}]"#),
+            "https://www.python.org/api/v2/downloads/release_file/?release=10": FakeHTTP.ok(#"[{"url":"https://x/python-3.12.10-macos11.pkg"}]"#),
+        ])
+        var r = await c.check(ToolItem(id: "c", kind: .cargo, name: "ripgrep", identifier: "ripgrep", path: "/x", version: "14.0.0"), custom: nil)
+        XCTAssertEqual(r.latestVersion, "15.1.0")
+        r = await c.check(ToolItem(id: "g", kind: .gem, name: "cocoapods", identifier: "cocoapods", path: "/x", version: "1.17.0"), custom: nil)
+        XCTAssertEqual(r.state, .current)
+        var go = ToolItem(id: "o", kind: .command, name: "tool", identifier: "github.com/Acme/tool", path: "/x", version: "0.75.0")
+        go.goModule = "github.com/Acme/tool/cmd/tool"
+        r = await c.check(go, custom: nil)
+        XCTAssertEqual(r.latestVersion, "0.76.0")
+        let idle = ToolItem(id: "i", kind: .app, name: "IDLE", identifier: "org.python.IDLE", path: "/Applications/Python 3.12/IDLE.app", version: "3.12.9")
+        r = await c.check(idle, custom: nil)
+        XCTAssertEqual(r.latestVersion, "3.12.10", "Mac用のインストーラがない版はすすめない")
+    }
+
+    func testAppStoreIsAskedInOneGo() async {
+        let url = "https://itunes.apple.com/lookup?bundleId=com.a,com.b&country=jp&entity=macSoftware"
+        let c = checker([url: FakeHTTP.ok(#"{"results":[{"kind":"mac-software","bundleId":"com.a","version":"2"},{"kind":"mac-software","bundleId":"com.b","version":"1"}]}"#)])
+        func item(_ id: String) -> ToolItem {
+            var i = ToolItem(id: id, kind: .app, name: id, identifier: id, path: "/\(id).app", version: "1")
+            i.hints.fromAppStore = true
+            return i
+        }
+        let r = await c.check([item("com.a"), item("com.b")])
+        XCTAssertEqual(r["com.a"]?.state, .available)
+        XCTAssertEqual(r["com.b"]?.state, .current)
     }
 
     func testGitHubLimitFallsBackToPublicPage() async {

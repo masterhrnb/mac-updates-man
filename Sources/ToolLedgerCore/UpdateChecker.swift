@@ -37,11 +37,18 @@ public final class UpdateChecker: @unchecked Sendable {
     let http: HTTPClient
     let system: SystemInfo
     let cacheFile: URL?
+    let runner: CommandRunning
+    private let formulas = Once<FormulaCatalog>()
+    private let pythons = Once<String?>()
+    private let offers = Once<[SystemScanner.Offer]>()
+    private let refs = Once<GitRemote>()
+    private let stores = StoreShelf()
     private let appStorePacer = Pacer(count: 18, per: 60)
     private let releases = Once<Release>()
     private let catalogs = Once<CaskCatalog>()
 
-    public init(http: HTTPClient, system: SystemInfo, cacheFile: URL? = nil) {
+    public init(http: HTTPClient, system: SystemInfo, cacheFile: URL? = nil, runner: CommandRunning = ProcessRunner()) {
+        self.runner = runner
         self.http = http
         self.system = system
         self.cacheFile = cacheFile
@@ -51,6 +58,7 @@ public final class UpdateChecker: @unchecked Sendable {
                       progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }) async -> [String: UpdateResult] {
         let counter = Counter()
         let total = items.count
+        await prefetchStore(items)
         let pairs = await concurrentMap(items, limit: 8) { item -> (String, UpdateResult) in
             var item = item
             let custom = overrides[item.id]
@@ -93,12 +101,21 @@ public final class UpdateChecker: @unchecked Sendable {
                 return await attempt(.github) { try await self.github(item, repo: repo) }
             }
             return await attempt(.pypi) { try await self.pypi(item) }
-        case .command: return noSource("「情報を直す」でGitHubのリポジトリを指定すると確認できます")
-        case .folder:
-            guard let repo = item.hints.githubRepo else {
-                return noSource("「情報を直す」でGitHubのリポジトリを指定すると確認できます")
+        case .cargo:
+            if item.identifier == nil {
+                guard let repo = item.hints.githubRepo else { return noSource("直接入れたものなので、更新元が分かりません") }
+                return await attempt(.github) { try await self.github(item, repo: repo) }
             }
-            return await attempt(.github) { try await self.github(item, repo: repo) }
+            return await attempt(.crates) { try await self.crates(item) }
+        case .gem: return await attempt(.rubygems) { try await self.rubygems(item) }
+        case .system: return await attempt(.system) { try await self.softwareUpdate(item) }
+        case .command: return await checkCommand(item)
+        case .folder:
+            if item.hints.gitCommit != nil, item.hints.gitRemote != nil {
+                let source: UpdateSource = item.hints.githubRepo == nil ? .git : .github
+                return await attempt(source) { try await self.gitFolder(item) }
+            }
+            return noSource("取得元の記録がないフォルダです。「情報を直す」でGitHubのリポジトリを指定すると確認できます")
         }
     }
 
@@ -115,11 +132,18 @@ public final class UpdateChecker: @unchecked Sendable {
         if item.hints.electronBaseURL != nil || item.hints.githubRepo != nil,
            let r = settle(await attempt(.electron) { try await self.electron(item) }) { return await withPage(r, item) }
         if item.brew != nil, let r = settle(homebrewCask(item)) { return r }
+        if let repo = item.identifier.flatMap({ Self.knownApps[$0] }),
+           let r = settle(await attempt(.github) { try await self.github(item, repo: repo) }) { return r }
+        if item.identifier?.lowercased().hasPrefix("org.python.") == true,
+           let r = settle(await attempt(.pythonOrg) { try await self.pythonOrg(item) }) { return r }
         if let r = settle(await attempt(.caskCatalog) { try await self.catalog(item, token: nil) }) { return r }
         if item.identifier?.hasPrefix("com.apple.") == true {
             // Safariのように、本体がシステムの中にあるもの
             if URL(fileURLWithPath: item.path).resolvingSymlinksInPath().path.hasPrefix("/System/") {
-                return UpdateResult(state: .system, source: .system, message: "macOSの更新で新しくなります")
+                // Safariのように、macOSとは別に新しい版が配られることもある
+                let own = await attempt(.system) { try await self.softwareUpdate(item) }
+                return own.state == .available ? own
+                    : UpdateResult(state: .system, source: .system, message: "macOSの更新で新しくなります")
             }
             // Appleのサイトから入れたXcodeなど
             if let r = settle(await attempt(.appStore) { try await self.appStore(item) }) { return r }
@@ -129,9 +153,11 @@ public final class UpdateChecker: @unchecked Sendable {
 
     /// 更新フィードに公式ページが書かれていなければ、Homebrewの公開一覧から補う
     private func withPage(_ result: UpdateResult, _ item: ToolItem) async -> UpdateResult {
-        guard result.pageURL == nil, item.homepage == nil, let catalog = try? await loadCatalog() else { return result }
+        guard item.brew == nil, let catalog = try? await loadCatalog() else { return result }
         var r = result
-        r.pageURL = catalog.match(appFile: (item.path as NSString).lastPathComponent, bundleID: item.identifier)?.homepage
+        let entry = catalog.match(appFile: (item.path as NSString).lastPathComponent, bundleID: item.identifier)
+        if r.pageURL == nil { r.pageURL = entry?.homepage }
+        r.caskToken = entry?.token
         return r
     }
 
@@ -140,6 +166,9 @@ public final class UpdateChecker: @unchecked Sendable {
             try await CaskCatalog.load(http: http, system: system, cacheFile: cacheFile)
         }
     }
+
+    /// アプリの中にもHomebrewの一覧にも更新元が書かれていないが、公式の配布元がGitHubだと分かっているもの
+    static let knownApps = ["com.microsoft.powershell": "PowerShell/PowerShell"]
 
     private func noSource(_ message: String) -> UpdateResult { UpdateResult(state: .noSource, message: message) }
 
@@ -218,31 +247,193 @@ public final class UpdateChecker: @unchecked Sendable {
 
     func appStore(_ item: ToolItem) async throws -> UpdateResult {
         guard let id = item.identifier else { return noSource("バンドルIDがないため、App Storeに聞けません") }
-        await appStorePacer.wait()
-        var parts = URLComponents(string: "https://itunes.apple.com/lookup")!
-        parts.queryItems = [URLQueryItem(name: "bundleId", value: id), URLQueryItem(name: "country", value: system.country)]
-        if !item.hints.isIOSApp { parts.queryItems!.append(URLQueryItem(name: "entity", value: "macSoftware")) }
-        let r = try await fetch(parts.url!)
-        guard r.status == 200, let json = JSON(data: r.body) else {
-            throw CommandError(message: r.status == 403 || r.status == 429
-                ? "App Storeへの問い合わせが混み合っています。しばらくして試してください" : "App Storeから応答がありませんでした(\(r.status))")
+        let ios = item.hints.isIOSApp
+        var found = await stores.get(id, ios: ios)
+        if found == nil {
+            // 設定した国になければ、アメリカのストアも見る
+            for country in system.country == "us" ? ["us"] : [system.country, "us"] {
+                found = try await storeLookup([id], ios: ios, country: country)[id.lowercased()]
+                if found != nil { break }
+            }
         }
-        // iPhone版の番号を、Mac版と取り違えない
-        let wanted = json["results"].array.first { item.hints.isIOSApp || $0["kind"].string == "mac-software" }
-        guard let app = wanted, let latest = app["version"].string else {
-            return noSource("App Store(\(system.country))に見つかりませんでした。配布が終わったか、別の国のストアのアプリです")
+        guard let app = found else {
+            return noSource("App Storeに見つかりませんでした。配布が終わったアプリの可能性があります")
         }
+        let latest = app.version
         var result = UpdateResult(state: Self.compared(item.version, latest), latestVersion: latest,
-                                  pageURL: app["trackViewUrl"].string?.replacingOccurrences(of: "&uo=4", with: ""),
-                                  notes: TextTools.clip(app["releaseNotes"].string),
-                                  publishedAt: app["currentVersionReleaseDate"].string,
-                                  sellerName: app["sellerName"].string)
-        if result.state == .available, let min = app["minimumOsVersion"].string, !item.hints.isIOSApp,
+                                  pageURL: app.page, notes: TextTools.clip(app.notes), publishedAt: app.date,
+                                  sellerName: app.seller)
+        if result.state == .available, let min = app.minimumOS, !ios,
            Version.isNewer(min, than: system.osVersion) {
             result.state = .needsNewerOS
             result.message = "新しい \(latest) を入れるには、macOS \(min)以上が必要です"
         }
         return result
+    }
+
+    struct StoreApp: Sendable {
+        var version: String
+        var page: String?
+        var notes: String?
+        var date: String?
+        var seller: String?
+        var minimumOS: String?
+    }
+
+    actor StoreShelf {
+        private var apps: [String: StoreApp] = [:]
+        func put(_ found: [String: StoreApp], ios: Bool) { for (k, v) in found { apps["\(ios)|\(k)"] = v } }
+        func get(_ id: String, ios: Bool) -> StoreApp? { apps["\(ios)|\(id.lowercased())"] }
+    }
+
+    /// App Storeのアプリは、50件ずつまとめて聞いておく
+    private func prefetchStore(_ items: [ToolItem]) async {
+        for ios in [false, true] {
+            let ids = items.filter { $0.hints.fromAppStore && $0.hints.isIOSApp == ios }.compactMap(\.identifier)
+            for start in stride(from: 0, to: ids.count, by: 50) {
+                let part = Array(ids[start..<min(start + 50, ids.count)])
+                if let found = try? await storeLookup(part, ios: ios, country: system.country) { await stores.put(found, ios: ios) }
+            }
+        }
+    }
+
+    private func storeLookup(_ ids: [String], ios: Bool, country: String) async throws -> [String: StoreApp] {
+        await appStorePacer.wait()
+        var parts = URLComponents(string: "https://itunes.apple.com/lookup")!
+        parts.queryItems = [URLQueryItem(name: "bundleId", value: ids.joined(separator: ",")), URLQueryItem(name: "country", value: country)]
+        if !ios { parts.queryItems!.append(URLQueryItem(name: "entity", value: "macSoftware")) }
+        let r = try await fetch(parts.url!)
+        guard r.status == 200, let json = JSON(data: r.body) else {
+            throw CommandError(message: r.status == 403 || r.status == 429
+                ? "App Storeへの問い合わせが混み合っています。しばらくして試してください" : "App Storeから応答がありませんでした(\(r.status))")
+        }
+        var result: [String: StoreApp] = [:]
+        for app in json["results"].array {
+            // iPhone版の番号を、Mac版と取り違えない
+            guard ios || app["kind"].string == "mac-software", let version = app["version"].string else { continue }
+            guard let id = app["bundleId"].string ?? (ids.count == 1 ? ids[0] : nil) else { continue }
+            result[id.lowercased()] = StoreApp(version: version, page: app["trackViewUrl"].string?.replacingOccurrences(of: "&uo=4", with: ""),
+                                               notes: app["releaseNotes"].string, date: app["currentVersionReleaseDate"].string,
+                                               seller: app["sellerName"].string, minimumOS: app["minimumOsVersion"].string)
+        }
+        return result
+    }
+
+    // MARK: Appleのソフトウェアアップデート
+
+    func softwareUpdate(_ item: ToolItem) async throws -> UpdateResult {
+        let list = try await self.offers.get("") { [runner] in
+            guard let out = try? await runner.run("/usr/sbin/softwareupdate", ["-l"], environment: ["LC_ALL": "C"], timeout: 180),
+                  out.status == 0 else { throw CommandError(message: "ソフトウェアアップデートに聞けませんでした") }
+            return SystemScanner.offers(out.text + "\n" + out.errorText)
+        }
+        let mine = list.filter { offer in
+            item.name == "macOS" ? offer.title.hasPrefix("macOS") : offer.title.hasPrefix(item.name)
+        }.filter { Self.compared(item.version, $0.version) == .available }
+        guard !mine.isEmpty else { return UpdateResult(state: .current, latestVersion: item.version) }
+        // 今と同じ世代の更新を先に出し、新しい世代はその下に書く
+        let major = item.version?.split(separator: ".").first
+        let sorted = mine.sorted { Version.isNewer($0.version, than: $1.version) }
+        let pick = sorted.first { $0.version.split(separator: ".").first == major } ?? sorted[0]
+        let others = sorted.filter { $0 != pick }.map(\.title)
+        return UpdateResult(state: .available, latestVersion: pick.version,
+                            message: others.isEmpty ? "システム設定の「ソフトウェアアップデート」から入れられます"
+                                : "システム設定の「ソフトウェアアップデート」から入れられます。ほかに \(others.joined(separator: "、")) もあります")
+    }
+
+    /// python.orgのインストーラで入れたPythonに付くアプリ。同じ3.x系の中で比べる。
+    func pythonOrg(_ item: ToolItem) async throws -> UpdateResult {
+        guard let version = item.version, version.split(separator: ".").count >= 2 else { return noSource("") }
+        let minor = version.split(separator: ".").prefix(2).joined(separator: ".")
+        let latest = try await pythons.get(minor) {
+            let list = JSON(data: try await self.body(URL(string:
+                "https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false&version=3")!))
+            let releases = (list?.array ?? []).compactMap { r -> (String, String)? in
+                guard let name = r["name"].string, name.hasPrefix("Python \(minor)."),
+                      let id = r["resource_uri"].string?.split(separator: "/").last else { return nil }
+                return (String(name.dropFirst(7)), String(id))
+            }.sorted { Version.isNewer($0.0, than: $1.0) }
+            // 古い系列の新しい版は、Mac用のインストーラが配られないことがある
+            for (number, id) in releases.prefix(12) {
+                let files = JSON(data: try await self.body(URL(string: "https://www.python.org/api/v2/downloads/release_file/?release=\(id)")!))
+                if files?.array.contains(where: { $0["url"].string?.hasSuffix(".pkg") == true }) == true { return number }
+            }
+            return nil
+        }
+        guard let latest else { return noSource("python.orgに、この系列のMac用の配布がありません") }
+        return UpdateResult(state: Self.compared(version, latest), latestVersion: latest, pageURL: "https://www.python.org/downloads/macos/")
+    }
+
+    // MARK: 単体のコマンド
+
+    private func checkCommand(_ item: ToolItem) async -> UpdateResult {
+        if let known = KnownCommand.table[item.name] {
+            if let package = known.npm {
+                var asNpm = item
+                asNpm.identifier = package
+                var r = await attempt(.npm) { try await self.npm(asNpm) }
+                r.pageURL = known.homepage
+                return explainMissing(r, item)
+            }
+            if let repo = known.github { return explainMissing(await attempt(.github) { try await self.github(item, repo: repo) }, item) }
+        }
+        if item.goModule != nil, let module = item.identifier {
+            return await attempt(.goProxy) { try await self.goProxy(item, module: module) }
+        }
+        // 自分で書いた小さなスクリプトを、同じ名前のツールと取り違えない
+        let real = URL(fileURLWithPath: item.path).resolvingSymlinksInPath().path
+        guard item.installedBy != nil || CommandScanner.isMachO(real) else {
+            return noSource("自分で置いたスクリプトのようです。「情報を直す」でGitHubのリポジトリを指定すると確認できます")
+        }
+        let r = await attempt(.caskCatalog) { () async throws -> UpdateResult in
+            let formula = try await self.formulas.get("") { [http, cacheFile] in
+                try await FormulaCatalog.load(http: http, cacheFile: cacheFile?.deletingLastPathComponent().appendingPathComponent("formula-catalog.json"))
+            }.match(command: item.name)
+            if let formula {
+                return UpdateResult(state: Self.compared(item.version, formula.version), latestVersion: formula.version,
+                                    pageURL: formula.homepage, message: "Homebrewの公開一覧の「\(formula.name)」と名前で照らし合わせた結果です")
+            }
+            guard let cask = try await self.loadCatalog().match(command: item.name) else {
+                return self.noSource("更新元が見つかりませんでした。「情報を直す」で指定できます")
+            }
+            return UpdateResult(state: Version.caskState(cask: cask.version, short: item.version, build: nil) ?? .incomparable,
+                                latestVersion: cask.version.split(separator: ",").first.map(String.init), pageURL: cask.homepage,
+                                message: "Homebrewの公開一覧の「\(cask.token)」と名前で照らし合わせた結果です")
+        }
+        return explainMissing(r, item)
+    }
+
+    private func explainMissing(_ result: UpdateResult, _ item: ToolItem) -> UpdateResult {
+        guard result.state == .incomparable, item.version == nil else { return result }
+        var r = result
+        r.message = "手元の版が分かりません。「版を聞く」を押すと、コマンドに --version を付けて調べます"
+        return r
+    }
+
+    func goProxy(_ item: ToolItem, module: String) async throws -> UpdateResult {
+        guard let url = URL(string: "https://proxy.golang.org/\(GoBinary.escape(module))/@latest") else { return noSource("") }
+        guard let latest = JSON(data: try await body(url))?["Version"].string else { throw CommandError(message: "Goの公開一覧を読めませんでした") }
+        return UpdateResult(state: Self.compared(item.version, latest), latestVersion: latest.hasPrefix("v") ? String(latest.dropFirst()) : latest,
+                            pageURL: item.homepage ?? "https://pkg.go.dev/\(module)")
+    }
+
+    func crates(_ item: ToolItem) async throws -> UpdateResult {
+        let name = item.identifier!
+        guard let url = URL(string: "https://crates.io/api/v1/crates/\(name)") else { return noSource("") }
+        guard let crate = JSON(data: try await body(url))?["crate"],
+              let latest = crate["max_stable_version"].string ?? crate["max_version"].string else {
+            throw CommandError(message: "crates.ioを読めませんでした")
+        }
+        return UpdateResult(state: Self.compared(item.version, latest), latestVersion: latest, pageURL: "https://crates.io/crates/\(name)")
+    }
+
+    func rubygems(_ item: ToolItem) async throws -> UpdateResult {
+        let name = item.identifier!
+        guard let url = URL(string: "https://rubygems.org/api/v1/versions/\(name)/latest.json") else { return noSource("") }
+        guard let latest = JSON(data: try await body(url))?["version"].string, latest != "unknown" else {
+            return noSource("RubyGemsに公開されていないパッケージです")
+        }
+        return UpdateResult(state: Self.compared(item.version, latest), latestVersion: latest, pageURL: "https://rubygems.org/gems/\(name)")
     }
 
     // MARK: Homebrew
@@ -286,6 +477,7 @@ public final class UpdateChecker: @unchecked Sendable {
                              pageURL: entry.homepage)
         if let state = Version.caskState(cask: entry.version, short: item.version, build: item.build) {
             r.state = state
+            r.caskToken = entry.token
             r.message = "Homebrewの公開一覧の「\(entry.token)」と名前で照らし合わせた結果です"
         } else {
             r.message = "公開一覧の「\(entry.token)」と番号の付け方が違うため、比べられません"
@@ -375,7 +567,7 @@ public final class UpdateChecker: @unchecked Sendable {
     }
 
     static let githubHeaders = ["Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"]
-    static let limitMessage = "GitHubの回数制限(1時間60回)に達しました。1時間ほどあけて試してください"
+    static let limitMessage = "GitHubが混み合っています。1時間ほどあけて試してください"
 
     func latestRelease(_ repo: String) async throws -> Release {
         try await releases.get(repo) {
@@ -401,34 +593,69 @@ public final class UpdateChecker: @unchecked Sendable {
         }
     }
 
-    func github(_ item: ToolItem, repo: String) async throws -> UpdateResult {
-        // gitで取ってきたフォルダは、手元のコミットと公開中の先頭を比べる
-        if let commit = item.hints.gitCommit, item.hints.gitTag == nil, repo == item.hints.githubRepo {
-            let r = try await fetch(URL(string: "https://api.github.com/repos/\(repo)/compare/\(commit)...HEAD")!,
-                                    headers: Self.githubHeaders)
-            var result = UpdateResult(state: .incomparable, pageURL: "https://github.com/\(repo)")
-            switch r.status {
-            case 200:
-                let ahead = JSON(data: r.body)?["ahead_by"].int ?? 0
-                result.state = ahead > 0 ? .available : .current
-                result.message = ahead > 0 ? "手元より新しい変更が\(ahead)件あります" : "手元は公開中の先頭と同じです"
-                if ahead > 0 {
-                    result.latestVersion = "+\(ahead)件の変更"
-                    result.notesURL = "https://github.com/\(repo)/compare/\(commit)...HEAD"
-                }
-            case 404: result.message = "手元のコミットがGitHubにないため、比べられません"
-            case 403, 429: throw CommandError(message: Self.limitMessage)
-            default: throw CommandError(message: "GitHubから応答がありませんでした(\(r.status))")
+    private func remoteRefs(_ remote: String) async throws -> GitRemote {
+        try await refs.get(remote) {
+            guard let url = GitRemote.refsURL(remote) else { throw CommandError(message: "gitの取得元のURLを読めませんでした") }
+            let r = try await self.fetch(url, headers: ["User-Agent": "git/2.0 (ToolLedger)"])
+            if r.status == 401 || r.status == 404 { throw CommandError(message: "取得元が非公開か、なくなっているため確認できません") }
+            guard r.status == 200, let parsed = GitRemote.parse(r.body) else {
+                throw CommandError(message: "gitの取得元から応答がありませんでした(\(r.status))")
             }
-            return result
+            return parsed
         }
+    }
+
+    /// gitで取ってきたフォルダ。手元のコミットと、取得元の先頭を比べる。
+    func gitFolder(_ item: ToolItem) async throws -> UpdateResult {
+        let remoteURL = item.hints.gitRemote!, commit = item.hints.gitCommit!
+        if item.hints.gitTag != nil {
+            // タグで版を固定しているときは、版どうしを比べる
+            if let repo = item.hints.githubRepo { return try await github(item, repo: repo) }
+            let remote = try await remoteRefs(remoteURL)
+            guard let newest = remote.newestTag, let number = Version.fromTag(newest) else { return noSource("取得元に、番号の付いた版がありません") }
+            var r = UpdateResult(state: Self.compared(item.hints.gitTag.flatMap(Version.fromTag), number), latestVersion: number, pageURL: item.homepage)
+            r.latestTag = newest
+            return r
+        }
+        guard let head = try await remoteRefs(remoteURL).head else { return noSource("取得元に中身がありません") }
+        var r = UpdateResult(state: .current, pageURL: item.homepage, message: "手元は取得元の先頭と同じです")
+        if head == commit { return r }
+        r.state = .available
+        r.latestVersion = "新しい変更あり"
+        r.message = "取得元の先頭が、手元と違うコミットに進んでいます"
+        guard let repo = item.hints.githubRepo,
+              let compare = try? await fetch(URL(string: "https://api.github.com/repos/\(repo)/compare/\(commit)...\(head)")!, headers: Self.githubHeaders),
+              compare.status == 200, let ahead = JSON(data: compare.body)?["ahead_by"].int else { return r }
+        // 件数まで分かったとき。手元のほうが進んでいるだけなら、更新はいらない
+        if ahead == 0 {
+            r.state = .current
+            r.latestVersion = nil
+            r.message = "手元のほうが取得元より進んでいます"
+        } else {
+            r.latestVersion = "+\(ahead)件の変更"
+            r.message = "手元より新しい変更が\(ahead)件あります"
+            r.notesURL = "https://github.com/\(repo)/compare/\(commit)...\(head)"
+        }
+        return r
+    }
+
+    func github(_ item: ToolItem, repo: String) async throws -> UpdateResult {
         let release = try await latestRelease(repo)
         guard let tag = release.tag else {
-            return noSource("GitHubに公開版(Release)がありません")
+            // 公開版(Release)を作らないリポジトリは、番号の付いたタグで比べる
+            let remote = try await remoteRefs("https://github.com/\(repo).git")
+            guard let newest = remote.newestTag, let number = Version.fromTag(newest) else {
+                return noSource("GitHubに、番号の付いた版がありません")
+            }
+            var r = UpdateResult(state: Self.compared(item.hints.gitTag.flatMap(Version.fromTag) ?? item.version, number), latestVersion: number,
+                                 pageURL: "https://github.com/\(repo)/tags")
+            r.latestTag = newest
+            return r
         }
         var result = UpdateResult(state: .incomparable, latestVersion: Version.fromTag(tag) ?? tag,
                                   pageURL: release.url ?? "https://github.com/\(repo)",
                                   notes: TextTools.clip(release.notes), publishedAt: release.date)
+        result.latestTag = tag
         let installed = item.hints.gitTag.flatMap(Version.fromTag) ?? item.version
         result.state = Self.compared(installed, Version.fromTag(tag) ?? tag)
         if result.state == .incomparable {

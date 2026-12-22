@@ -22,10 +22,12 @@ jobs:
         run: swift test
       - name: アプリを組み立てる
         run: ./scripts/build_app.sh
-      - name: 起動してすぐ落ちないか
+      - name: 起動して一覧ができるか
         run: |
           export TOOLLEDGER_HOME="$RUNNER_TEMP/ledger"
           build/ToolLedger.app/Contents/MacOS/ToolLedger & pid=$!
-          sleep 20
+          # 画面が固まっていると、最初の一覧が保存されない
+          for i in $(seq 60); do [ -s "$TOOLLEDGER_HOME/snapshot.json" ] && break; sleep 1; done
           kill -0 "$pid"
           kill "$pid"
+          python3 -c 'import json,sys; n=len(json.load(open(sys.argv[1]))["items"]); print(n,"件"); sys.exit(n==0)' "$TOOLLEDGER_HOME/snapshot.json"

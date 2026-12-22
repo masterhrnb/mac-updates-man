@@ -180,4 +180,77 @@ final class ScannerTests: TempCase {
         XCTAssertEqual(kept?.isMissing, true)
         XCTAssertTrue(History.diff(old: [old], new: report.items.filter { $0.id == old.id }).isEmpty, "外しただけでは記録しない")
     }
+
+    func testEmbeddedFeed() throws {
+        let binary = "\u{1}http://www.andymatuschak.org/xml-namespaces/sparkle\0https://example.com/help.html\0https://example.com/beta/appcast.xml\0https://example.com/appcast.xml\0"
+        XCTAssertEqual(EmbeddedFeed.search(Data(binary.utf8)), "https://example.com/appcast.xml")
+        XCTAssertNil(EmbeddedFeed.search(Data("https://example.com/feed/rss.html".utf8)))
+        try writeApp("Emb.app", id: "com.example.emb", short: "1", build: "1", extra: ["CFBundleExecutable": "Emb"])
+        try write("Emb.app/Contents/MacOS/Emb", binary)
+        XCTAssertNil(AppScanner.readBundle(root + "/Emb.app", home: root)?.hints.sparkleFeed, "Sparkleを使っていないアプリでは探さない")
+        try write("Emb.app/Contents/Frameworks/Sparkle.framework/x", "")
+        XCTAssertEqual(AppScanner.readBundle(root + "/Emb.app", home: root)?.hints.sparkleFeed, "https://example.com/appcast.xml")
+    }
+
+    func testCargoGemAndNodeManagers() throws {
+        try write(".cargo/.crates2.json", #"{"installs":{"ripgrep 14.1.0 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["rg"]},"mine 0.1.0 (path+file:///x)":{"bins":["mine"]}}}"#)
+        let cargo = CargoScanner(home: root).scan()
+        XCTAssertEqual(cargo.items.map(\.name), ["mine", "ripgrep"])
+        XCTAssertNil(cargo.items[0].identifier)
+        XCTAssertEqual(cargo.items[1].version, "14.1.0")
+        XCTAssertEqual(cargo.bins, ["rg", "mine"])
+
+        let spec = "g/lib/ruby/gems/3.3.0/specifications"
+        try write("\(spec)/cocoapods-1.16.0.gemspec", "s.name = \"cocoapods\".freeze\n  s.version = \"1.16.0\"\n s.authors = [\"Eloy\".freeze]\n s.homepage = \"https://cocoapods.org\"\n s.add_runtime_dependency(%q<claide>.freeze, [\">= 1\"])\n")
+        try write("\(spec)/claide-1.1.0.gemspec", "s.name = \"claide\"\n s.version = \"1.1.0\"\n  s.add_dependency(\"nap\".freeze, [\">= 0\"])\n")
+        try write("\(spec)/nap-1.0.0.gemspec", "s.name = \"nap\"\n s.version = \"1.0.0\"\n")
+        let gems = GemScanner(home: root, patterns: ["~/g/lib/ruby/gems/*/specifications"]).scan()
+        XCTAssertEqual(gems.map(\.name), ["claide", "cocoapods", "nap"])
+        XCTAssertEqual(gems.map(\.isDependency), [true, false, true])
+        XCTAssertEqual(gems[1].publisher, "Eloy")
+        XCTAssertEqual(GemScanner.unescape("Dur\\xC3\\xA1n"), "Durán")
+
+        try write(".bun/install/global/package.json", #"{"dependencies":{"cowsay":"^1"}}"#)
+        try write(".bun/install/global/node_modules/cowsay/package.json", #"{"name":"cowsay","version":"1.5.0"}"#)
+        try write(".bun/install/global/node_modules/part/package.json", #"{"name":"part","version":"1"}"#)
+        let bun = NodeManagerScanner(home: root).scan()
+        XCTAssertEqual(bun.map(\.name), ["cowsay"])
+        XCTAssertEqual(bun[0].installedBy, "bun")
+    }
+
+    func testPnpmGlobalLayout() throws {
+        try write("Library/pnpm/global/v11/abc/package.json", #"{"dependencies":{"cowsay":"1.5.0"}}"#)
+        try write("Library/pnpm/global/v11/abc/node_modules/cowsay/package.json", #"{"name":"cowsay","version":"1.5.0"}"#)
+        try FileManager.default.createSymbolicLink(atPath: root + "/Library/pnpm/global/v11/zzz", withDestinationPath: "abc")
+        let found = NodeManagerScanner(home: root).scan()
+        XCTAssertEqual(found.map(\.name), ["cowsay"])
+        XCTAssertEqual(found.first?.installedBy, "pnpm")
+        XCTAssertEqual(found.first?.path.contains("/zzz/"), true, "本体とリンクで2つに増やさない")
+    }
+
+    func testReceiptAndGo() {
+        let receipt = PackageReceipt.parse("volume: /\npath: /usr/local/x\n\npkgid: com.example.x\npkg-version: 7.6.11\ninstall-time: 1\n")
+        XCTAssertEqual(receipt, PackageReceipt(id: "com.example.x", version: "7.6.11"))
+        let go = GoBinary.parse("/x/fzf: go1.25\n\tpath\tgithub.com/junegunn/fzf\n\tmod\tgithub.com/junegunn/fzf\tv0.70.0\th1:x\n")
+        XCTAssertEqual(go, GoBinary(install: "github.com/junegunn/fzf", module: "github.com/junegunn/fzf", version: "0.70.0"))
+        XCTAssertNil(GoBinary.parse("\tpath\tx\n\tmod\tx\t(devel)\n"))
+    }
+
+    func testRemoteURL() {
+        XCTAssertEqual(GitRemote.httpsURL("git@gitlab.com:a/b.git"), "https://gitlab.com/a/b.git")
+        XCTAssertEqual(GitRemote.httpsURL("https://user:secret@example.com/a/b"), "https://example.com/a/b", "書き込まれた鍵は使わない")
+        XCTAssertNil(GitRemote.httpsURL("/local/path"))
+    }
+
+    func testAskedVersion() async throws {
+        try write("tool", "#!/bin/sh\necho 'tool version v1.4.2 (build 9)'\n", executable: true)
+        let version = await CommandVersion.ask(root + "/tool")
+        XCTAssertEqual(version, "1.4.2")
+        let asked = AskedVersion(version: "1.4.2", path: root + "/tool")
+        XCTAssertTrue(asked.isValid(for: root + "/tool"))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1000)], ofItemAtPath: root + "/tool")
+        XCTAssertFalse(asked.isValid(for: root + "/tool"), "入れ替わったら聞き直す")
+        XCTAssertNil(CommandVersion.parse("usage: tool [options]"))
+        XCTAssertEqual(CommandVersion.parse("git version 2.56.1"), "2.56.1")
+    }
 }

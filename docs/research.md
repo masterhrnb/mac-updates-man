@@ -22,6 +22,7 @@
 | 更新があるものを見つけるまでの手順が多い | 一覧の一番上に「更新あり」を並べ、件数を左に出す |
 | 興味のない更新がずっと残る | 「この版は飛ばす」と「今後は無視する」を分けて用意する |
 | ベータ版をすすめられる | Sparkleの別チャンネルと、GitHubのプレリリースは見ない |
+| 更新したはずなのに変わっていない | 更新のあとに入っている版を読み直し、変わっていなければそう出す |
 
 ## 情報の取り方
 
@@ -34,9 +35,20 @@
 | App Storeの更新 | Appleの検索サービス(1分に約20回まで) | [Appleの説明](https://performance-partners.apple.com/search-api) |
 | Homebrewの一覧と更新 | `brew info --json=v2 --installed` | [Querying Brew](https://docs.brew.sh/Querying-Brew) |
 | 更新元のないアプリ | Homebrewの公開一覧と、名前・バンドルIDで照らし合わせる | [公開一覧の説明](https://formulae.brew.sh/docs/api/) |
-| GitHubの更新 | 公開版(Release)と、コミットの比較(1時間に60回まで) | [回数制限の説明](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) |
+| GitHubの更新 | 公開版(Release)。1時間に60回までなので、超えたときは公開ページから読む | [回数制限の説明](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) |
 | npmの更新 | 入っている `package.json` とnpmの登録情報 | |
 | Pythonの更新 | 入っている `*.dist-info` とPyPI | [記録の決まり](https://packaging.python.org/specifications/recording-installed-packages/)、[PyPIの説明](https://docs.pypi.org/api/json/) |
+| gitのフォルダ | 取得元が返すコミットとタグの一覧。GitHub以外でも使え、回数制限を受けない | [gitの通信の説明](https://git-scm.com/docs/gitprotocol-http) |
+| 単体のコマンドの版 | インストーラの記録(`pkgutil`)、Goのコマンドに書き込まれた情報、頼まれたときだけ `--version` | |
+| Rust・Ruby・Go・python.org | crates.io、RubyGems、Goの公開一覧、python.orgの配布情報 | |
+| macOSの更新 | `softwareupdate -l` | |
+
+## 更新のしかたで決めたこと
+
+- 動かすコマンドを必ず先に見せ、押したときだけ動かします。
+- 開いているアプリは、はじめは更新の対象から外します。
+- アプリの中身を自分で差し替えることはせず、Homebrewやnpmなど、入れたときと同じ道具に任せます。
+- 管理者のパスワードは受け取りません。必要なときはターミナルに渡します。
 
 ## IntelのMacで気をつけること
 
