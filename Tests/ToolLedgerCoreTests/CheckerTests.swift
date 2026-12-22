@@ -73,7 +73,9 @@ final class CheckerTests: XCTestCase {
     """
 
     func testCatalog() async {
-        let pages = ["https://formulae.brew.sh/api/cask.json": FakeHTTP.ok(Self.casks)]
+        let pages = ["https://formulae.brew.sh/api/cask.json": FakeHTTP.ok(Self.casks),
+                     "https://itunes.apple.com/lookup?bundleId=com.apple.Safari&country=jp&entity=macSoftware":
+                        FakeHTTP.ok(#"{"resultCount":0,"results":[]}"#)]
         var r = await checker(pages).check(app("4.0", "1"), custom: nil)
         XCTAssertEqual(r.state, .available)
         XCTAssertEqual(r.latestVersion, "5.0", "同じ名前の別アプリやベータ版と取り違えない")
