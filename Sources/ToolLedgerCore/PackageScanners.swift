@@ -273,12 +273,10 @@ struct CommandScanner: Sendable {
 
     /// 勝手にコマンドを動かさないため、置き場所の名前に番号があるときだけ使う
     static func version(inPath path: String) -> String? {
-        for part in path.split(separator: "/").dropLast().reversed() + [path.split(separator: "/").last ?? ""] {
-            if part.range(of: "^v?\\d+(\\.\\d+)+$", options: .regularExpression) != nil {
-                return part.hasPrefix("v") ? String(part.dropFirst()) : String(part)
-            }
-        }
-        return nil
+        let parts: [String] = path.split(separator: "/").map(String.init)
+        let found = parts.last { $0.range(of: "^v?\\d+(\\.\\d+)+$", options: .regularExpression) != nil }
+        guard let found else { return nil }
+        return found.hasPrefix("v") ? String(found.dropFirst()) : found
     }
 
     static func isMachO(_ path: String) -> Bool {
