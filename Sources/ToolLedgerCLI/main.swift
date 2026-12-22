@@ -51,7 +51,7 @@ if asJSON {
         print([r.stateLabel, r.item.kind.label, r.name, r.version + latest, r.publisher, r.sourceLabel, r.path]
             .joined(separator: "\t"))
     }
-    for state in [UpdateState.available, .current, .incomparable, .noSource, .system, .failed, .notChecked] {
+    for state in [UpdateState.available, .needsNewerOS, .current, .incomparable, .noSource, .system, .failed, .notChecked] {
         let count = rows.filter { $0.state == state }.count
         if count > 0 { printError("\(state.label): \(count)件") }
     }

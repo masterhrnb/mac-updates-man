@@ -59,7 +59,7 @@ final class CheckerTests: XCTestCase {
         XCTAssertEqual(r.state, .available)
         XCTAssertEqual(r.sellerName, "Example KK")
         r = await checker(page("mac-software", "26.0")).check(item, custom: nil)
-        XCTAssertEqual(r.state, .current)
+        XCTAssertEqual(r.state, .needsNewerOS)
         r = await checker(page("software", "13.0")).check(item, custom: nil)
         XCTAssertEqual(r.state, .noSource, "iPhone版の番号と比べない")
     }

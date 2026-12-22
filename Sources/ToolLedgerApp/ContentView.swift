@@ -15,7 +15,9 @@ struct ContentView: View {
                 } else {
                     HSplitView {
                         LedgerTable().frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
-                        DetailPanel().frame(minWidth: 270, idealWidth: 310, maxWidth: 420, maxHeight: .infinity)
+                        if model.selected != nil {
+                            DetailPanel().frame(minWidth: 260, idealWidth: 300, maxWidth: 420, maxHeight: .infinity)
+                        }
                     }
                 }
                 Divider()
@@ -112,6 +114,7 @@ struct StateBadge: View {
         switch row.state {
         case .available: return ("arrow.up.circle.fill", .orange)
         case .current: return ("checkmark.circle", .green)
+        case .needsNewerOS: return ("lock.circle", .secondary)
         case .system: return ("apple.logo", .secondary)
         case .failed: return ("wifi.exclamationmark", .red)
         case .incomparable, .noSource, .notChecked: return ("questionmark.circle", .secondary)
@@ -131,19 +134,19 @@ private struct LedgerTable: View {
     var body: some View {
         let rows = model.visibleRows.sorted(using: sort)
         Table(rows, selection: $model.selection, sortOrder: $sort) {
-            TableColumn("状態", value: \.order) { StateBadge(row: $0) }.width(min: 100, ideal: 120)
+            TableColumn("状態", value: \.order) { StateBadge(row: $0) }.width(min: 90, ideal: 105)
             TableColumn("名前", value: \.name) { row in
                 Label(row.name, systemImage: row.item.kind.icon).help(row.item.kind.label)
-            }.width(min: 120, ideal: 180)
-            TableColumn("現在の版", value: \.version) { Text($0.version).monospacedDigit() }.width(min: 70, ideal: 100)
+            }.width(min: 100, ideal: 150)
+            TableColumn("現在の版", value: \.version) { Text($0.version).monospacedDigit() }.width(min: 55, ideal: 75)
             TableColumn("新しい版", value: \.latest) { row in
                 Text(row.latest).monospacedDigit().fontWeight(row.needsUpdate ? .semibold : .regular)
-            }.width(min: 70, ideal: 100)
-            TableColumn("発行元", value: \.publisher) { Text($0.publisher).help($0.publisher) }.width(min: 90, ideal: 150)
-            TableColumn("確認先", value: \.sourceLabel) { Text($0.sourceLabel) }.width(min: 70, ideal: 100)
+            }.width(min: 55, ideal: 80)
+            TableColumn("発行元", value: \.publisher) { Text($0.publisher).help($0.publisher) }.width(min: 80, ideal: 110)
+            TableColumn("確認先", value: \.sourceLabel) { Text($0.sourceLabel) }.width(min: 60, ideal: 75)
             TableColumn("パス", value: \.path) { row in
                 Text(row.path).truncationMode(.middle).help(row.path)
-            }.width(min: 120, ideal: 260)
+            }.width(min: 100, ideal: 170)
         }
         .contextMenu(forSelectionType: LedgerRow.ID.self) { ids in
             if let row = rows.first(where: { ids.contains($0.id) }) { RowActions(row: row) }

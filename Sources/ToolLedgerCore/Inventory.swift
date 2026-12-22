@@ -253,7 +253,7 @@ public struct LedgerRow: Identifiable, Hashable, Sendable {
         if let result, let latest = result.latestVersion {
             var current = item
             if let v = custom?.version { current.version = v; current.build = nil }
-            if state == .available, current.versionKey != result.checkedVersionKey {
+            if state == .available || state == .needsNewerOS, current.versionKey != result.checkedVersionKey {
                 // 確認したあとに手元の版が変わっていれば、比べ直す
                 if item.hints.gitCommit != nil { state = .notChecked }
                 else { state = UpdateChecker.compared(current.version, latest) }

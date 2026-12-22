@@ -12,7 +12,7 @@ struct ToolLedgerApp: App {
                 .frame(minWidth: 960, minHeight: 520)
                 .task { await model.start() }
         }
-        .defaultSize(width: 1280, height: 760)
+        .defaultSize(width: 1360, height: 780)
         .commands {
             CommandGroup(after: .toolbar) {
                 Button("新しい版を調べる") { Task { await model.scan(check: true) } }

@@ -164,6 +164,8 @@ public enum UpdateState: String, Codable, Sendable {
     case available
     /// 最新
     case current
+    /// 新しい版はあるが、今のmacOSには入らない
+    case needsNewerOS
     /// 更新元は見つかったが、手元の版が分からない・比べられない
     case incomparable
     /// 更新元が見つからない
@@ -179,6 +181,7 @@ public enum UpdateState: String, Codable, Sendable {
         switch self {
         case .available: return "更新あり"
         case .current: return "最新"
+        case .needsNewerOS: return "macOSが古い"
         case .incomparable: return "比べられない"
         case .noSource: return "更新元なし"
         case .system: return "macOSと一緒に更新"
@@ -191,12 +194,13 @@ public enum UpdateState: String, Codable, Sendable {
     public var order: Int {
         switch self {
         case .available: return 0
-        case .failed: return 1
-        case .incomparable: return 2
-        case .notChecked: return 3
-        case .noSource: return 4
+        case .needsNewerOS: return 1
+        case .failed: return 2
+        case .incomparable: return 3
+        case .notChecked: return 4
         case .current: return 5
         case .system: return 6
+        case .noSource: return 7
         }
     }
 }

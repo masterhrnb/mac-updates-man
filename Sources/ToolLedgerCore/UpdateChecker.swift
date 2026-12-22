@@ -106,7 +106,7 @@ public final class UpdateChecker: @unchecked Sendable {
         if item.hints.fromAppStore { return await attempt(.appStore) { try await self.appStore(item) } }
         var failure: UpdateResult?
         func settle(_ r: UpdateResult) -> UpdateResult? {
-            if r.state == .available || r.state == .current { return r }
+            if [.available, .current, .needsNewerOS].contains(r.state) { return r }
             if failure == nil, r.state != .noSource { failure = r }
             return nil
         }
@@ -225,8 +225,8 @@ public final class UpdateChecker: @unchecked Sendable {
                                   sellerName: app["sellerName"].string)
         if result.state == .available, let min = app["minimumOsVersion"].string, !item.hints.isIOSApp,
            Version.isNewer(min, than: system.osVersion) {
-            result.state = .current
-            result.message = "新しい \(latest) はmacOS \(min)以上が必要です。このMacで使える中では最新です"
+            result.state = .needsNewerOS
+            result.message = "新しい \(latest) を入れるには、macOS \(min)以上が必要です"
         }
         return result
     }
@@ -279,8 +279,8 @@ public final class UpdateChecker: @unchecked Sendable {
             r.message = "公開一覧の「\(entry.token)」と番号の付け方が違うため、比べられません"
         }
         if r.state == .available, let min = entry.minimumOS, Version.isNewer(min, than: system.osVersion) {
-            r.state = .current
-            r.message = "新しい \(shown) はmacOS \(min)以上が必要です"
+            r.state = .needsNewerOS
+            r.message = "新しい \(shown) を入れるには、macOS \(min)以上が必要です"
         }
         return r
     }
